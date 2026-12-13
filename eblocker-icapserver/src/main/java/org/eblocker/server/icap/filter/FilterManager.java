@@ -82,6 +82,7 @@ public class FilterManager {
     private final Path tmpDir;
     private final FatalErrorHandler fatalErrorHandler;
 
+<<<<<<< HEAD
     private volatile List<FilterStoreConfiguration> configurations = new ArrayList<>();
     private volatile Cache cache = new Cache(); //NOSONAR: copy-on-write
     private volatile boolean initializedFromDisk = false;
@@ -95,6 +96,13 @@ public class FilterManager {
                          @Named("tmpDir") String tmpDir) {
         this(defaultFilterStoreConfigurations, cacheDirectory, fileSuffix, dataSource, objectMapper, systemKey, tmpDir, FatalErrorHandler.noOp());
     }
+=======
+    private List<FilterStoreConfiguration> configurations;
+    private volatile Cache cache; //NOSONAR: copy-on-write
+    private volatile org.eblocker.server.icap.filter.content.ContentFilterService contentFilterService;
+    private volatile org.eblocker.server.icap.filter.content.DomainCosmeticIndex patternCosmeticIndex =
+            org.eblocker.server.icap.filter.content.DomainCosmeticIndex.EMPTY;
+>>>>>>> origin/patch-24-cosmetic-scriptlets-anti-adblock-and-popups
 
     @Inject
     public FilterManager(@Named("filterStore.default.config") String defaultFilterStoreConfigurations,
@@ -113,6 +121,14 @@ public class FilterManager {
         this.systemKey = systemKey;
         this.tmpDir = Paths.get(tmpDir);
         this.fatalErrorHandler = fatalErrorHandler != null ? fatalErrorHandler : FatalErrorHandler.noOp();
+    }
+
+    @Inject(optional = true)
+    public void setContentFilterService(org.eblocker.server.icap.filter.content.ContentFilterService contentFilterService) {
+        this.contentFilterService = contentFilterService;
+        if (contentFilterService != null && this.patternCosmeticIndex != null) {
+            contentFilterService.setPatternCosmeticIndex(this.patternCosmeticIndex);
+        }
     }
 
     @SubSystemInit
@@ -340,6 +356,7 @@ public class FilterManager {
 
         // make loaded filter stores atomically available to update threads
         this.cache = newCache;
+        rebuildPatternCosmeticIndex(configurations);
     }
 
     private boolean hasSafeMemoryHeadroom() {
@@ -433,6 +450,46 @@ public class FilterManager {
         }
         if (anyUpdated) {
             updateCache(configurations, c -> cache.storeById.get(c.getId()), false);
+        } else if (this.patternCosmeticIndex == null) {
+            rebuildPatternCosmeticIndex(configurations);
+        }
+    }
+
+    private void rebuildPatternCosmeticIndex(List<FilterStoreConfiguration> configs) {
+        org.eblocker.server.icap.filter.content.DomainCosmeticIndex.Builder cosmeticBuilder =
+                new org.eblocker.server.icap.filter.content.DomainCosmeticIndex.Builder();
+        org.eblocker.server.icap.filter.easylist.EasyListPreprocessor preprocessor =
+                new org.eblocker.server.icap.filter.easylist.EasyListPreprocessor();
+        for (FilterStoreConfiguration configuration : configs) {
+            if (!configuration.isEnabled() || configuration.getFormat() != FilterDefinitionFormat.EASYLIST) {
+                continue;
+            }
+            Category category = configuration.getCategory();
+            if (category != Category.ADS && category != Category.TRACKER_BLOCKER && category != Category.MALWARE) {
+                continue;
+            }
+            List<EblockerResource> existingResources = filterResources(configuration.getResources());
+            for (EblockerResource resource : existingResources) {
+                try (InputStream in = ResourceHandler.getInputStream(resource);
+                     java.io.BufferedReader reader = new java.io.BufferedReader(
+                             new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8))) {
+                    preprocessor.reset();
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (preprocessor.shouldProcessLine(line)) {
+                            cosmeticBuilder.acceptLine(line);
+                        }
+                    }
+                } catch (IOException e) {
+                    log.debug("Failed to harvest cosmetic rules from filter {}: {}", configuration.getId(), e.getMessage());
+                }
+            }
+        }
+        org.eblocker.server.icap.filter.content.DomainCosmeticIndex built = cosmeticBuilder.build();
+        this.patternCosmeticIndex = built;
+        org.eblocker.server.icap.filter.content.ContentFilterService cfs = this.contentFilterService;
+        if (cfs != null) {
+            cfs.setPatternCosmeticIndex(built);
         }
     }
 
