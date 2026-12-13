@@ -8,6 +8,7 @@ Executed inside a disposable booted QEMU VM (BIOS or UEFI). Tests:
 """
 
 import argparse
+import gzip
 import http.server
 import json
 import os
@@ -340,16 +341,23 @@ def run_pr_tests():
         # PR #521 (patch-25): Pi-hole & AdGuard Home domain filter parity (+ UI labels)
         has_drs = jar_contains_class("/opt/eblocker-icap", "DomainRuleSetFilter.class")
         ui_en = ""
-        for p in ("/var/www/html/locale/lang-settings-en.json", "/opt/eblocker-ui/locale/lang-settings-en.json", "/usr/share/eblocker-ui/locale/lang-settings-en.json"):
-            if os.path.exists(p):
-                ui_en = read_text(p)
-                break
-        if not ui_en:
-            # Search under /var/www or /opt
-            found = run_cmd(["find", "/var/www", "/opt", "/usr/share", "-name", "lang-settings-en.json"]).stdout.strip().splitlines()
-            if found:
-                ui_en = read_text(found[0])
-        has_ui_fmt = ("DNSMASQ" in ui_en or "AdGuard" in ui_en or "Pi-hole" in ui_en or "RPZ" in ui_en)
+        found = run_cmd([
+            "find", "/opt/eblocker-icap/htdocs", "/var/www", "/usr/share",
+            "-maxdepth", "6",
+            "(", "-name", "lang-settings-en.json", "-o", "-name", "lang-settings-en.json.gz", ")",
+        ]).stdout.strip().splitlines()
+        for p in found:
+            try:
+                if p.endswith(".gz"):
+                    with gzip.open(p, "rt", encoding="utf-8", errors="replace") as gf:
+                        ui_en = gf.read()
+                else:
+                    ui_en = read_text(p)
+                if ui_en:
+                    break
+            except Exception:
+                pass
+        has_ui_fmt = ("DNSMASQ" in ui_en and "UNBOUND" in ui_en and "RPZ" in ui_en)
         record("PR-521-pihole-adguard-domain-parity", has_drs and has_ui_fmt, f"DomainRuleSetFilter={has_drs}, UI locale updated={has_ui_fmt}")
 
         # PR #522 (patch-26): uTLS/HTTP/2 upstream TLS forwarder live check on 127.0.0.1:3129
