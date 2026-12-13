@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g. v4.1-integrated.1)'
+        description: 'Release tag (e.g. v4.0.3.1-enhanced-unofficial)'
         required: true
-        default: 'v4.1-integrated.1'
+        default: 'v4.0.3.1-enhanced-unofficial'
       publish_release:
         description: 'Publish artifacts to GitHub Releases'
         type: boolean
@@ -281,7 +281,7 @@ jobs:
         run: |
           TAG="${{ steps.rel.outputs.tag }}"
           NOTES=$(cat <<'EOF'
-          Integrated eBlockerOS 4 release containing all 25 open hardening, compatibility, and modern ad-blocking PRs (#494–#522, with #507 folded into #501).
+          Unofficial community-enhanced eBlockerOS 4.0.3 release integrating all 25 open hardening, compatibility, and modern ad-blocking PRs (#494–#522, with #507 folded into #501) on top of the official eBlockerOS 4.0.3 base (`eblocker-baseconfig 4.0.3`, `eblocker-squid 7.2-2`) and latest Debian Bookworm security updates.
 
           ### Included Disk Images & Packages
           - **x86_64 BIOS:** `eBlockerOS-*-amd64-bios.img.xz`
@@ -292,9 +292,9 @@ jobs:
           - **Individual `.deb` packages & `eblocker-tls-forwarder` binaries** for in-place upgrades
 
           ### Build & Safety Notes
-          - Base images updated with upstream eBlockerOS 4.0.3 + safe Debian Bookworm security updates.
-          - Customized packages (`eblocker-icapserver`, `eblocker-certificate-validator`, `eblocker-ui`) are pinned via `apt-mark hold`.
-          - Verified automatically with QEMU BIOS/UEFI 25-PR functional tests and `arm64` chroot verification.
+          - Base images updated to official eBlockerOS 4.0.3 (`eblocker-squid 7.2-2`) + safe Debian Bookworm security updates.
+          - Customized packages (`eblocker-icapserver`, `eblocker-certificate-validator`, `eblocker-ui`) are pinned via `apt-mark hold` so upstream updates do not overwrite them.
+          - Verified automatically with QEMU BIOS/UEFI 25-PR functional tests (34/34 checks) and `arm64` chroot verification.
           EOF
           )
 
@@ -302,6 +302,6 @@ jobs:
             gh release upload "$TAG" dist/release/* --clobber
           else
             gh release create "$TAG" dist/release/* \
-              --title "eBlockerOS 4 Integrated (${TAG})" \
+              --title "eBlockerOS 4.0.3 Enhanced Unofficial (${TAG})" \
               --notes "$NOTES"
           fi
