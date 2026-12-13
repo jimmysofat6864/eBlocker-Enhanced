@@ -40,6 +40,7 @@ trap cleanup EXIT
 
 WORK_DIR="$(mktemp -d /tmp/eblocker-ova.XXXXXX)"
 mkdir -p "$(dirname "$OUTPUT_OVA")"
+OUTPUT_OVA="$(cd "$(dirname "$OUTPUT_OVA")" && pwd)/$(basename "$OUTPUT_OVA")"
 
 RAW_IMG="$INPUT_IMG"
 if [[ "$INPUT_IMG" == *.xz ]]; then
