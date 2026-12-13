@@ -191,9 +191,15 @@ fi
 
 # Stage our built artifacts inside the chroot
 STAGE_DIR="$MOUNT_DIR/tmp/eblocker-patch-stage"
-mkdir -p "$STAGE_DIR/debs" "$STAGE_DIR/bin"
+mkdir -p "$STAGE_DIR/debs" "$STAGE_DIR/bin" "$STAGE_DIR/keys"
 cp -f "$ARTIFACTS_DIR/debs/"*.deb "$STAGE_DIR/debs/"
 cp -f "$ARTIFACTS_DIR/bin/$ARCH/eblocker-tls-forwarder" "$STAGE_DIR/bin/eblocker-tls-forwarder"
+
+# Fetch public open-source build client cert/key from eblocker/eblocker-build for official 4.0.3 apt.eblocker.org upgrade
+if [[ "$SKIP_EBLOCKER_UPGRADE" != "true" ]]; then
+  curl -fsSL -o "$STAGE_DIR/keys/license.cert" "https://raw.githubusercontent.com/eblocker/eblocker-build/main/eblocker-vm/files/license.cert" || true
+  curl -fsSL -o "$STAGE_DIR/keys/license.key" "https://raw.githubusercontent.com/eblocker/eblocker-build/main/eblocker-vm/files/license.key" || true
+fi
 
 # 3. Run in-chroot upgrade, Debian Bookworm audit-safe dist-upgrade, patch install, and apt-mark hold
 echo "==> Entering chroot ($ARCH) to upgrade base OS and install integrated patches..."
@@ -220,18 +226,40 @@ dpkg-query -W -f='\${binary:Package}\t\${Version}\n' 'eblocker-*' squid 2>/dev/n
 # Step A: Attempt official eBlocker 4.0.3 update via existing eBlocker APT sources
 if [ "$SKIP_EBLOCKER_UPGRADE" != "true" ]; then
   echo "--- [chroot] Attempting upstream eBlockerOS 4.0.3 update ---"
+  KEYS_BACKUP_DIR="/tmp/eblocker-keys-orig"
+  mkdir -p "\$KEYS_BACKUP_DIR" /opt/eblocker-icap/keys
+  [ -f /opt/eblocker-icap/keys/license.cert ] && cp -a /opt/eblocker-icap/keys/license.cert "\$KEYS_BACKUP_DIR/" || true
+  [ -f /opt/eblocker-icap/keys/license.key ] && cp -a /opt/eblocker-icap/keys/license.key "\$KEYS_BACKUP_DIR/" || true
+
+  if [ -s /tmp/eblocker-patch-stage/keys/license.cert ] && [ -s /tmp/eblocker-patch-stage/keys/license.key ]; then
+    install -m 0644 /tmp/eblocker-patch-stage/keys/license.cert /opt/eblocker-icap/keys/license.cert
+    install -m 0600 /tmp/eblocker-patch-stage/keys/license.key /opt/eblocker-icap/keys/license.key
+  fi
+
   if apt-get update -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20; then
     apt-get -y --only-upgrade -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
       install eblocker-baseconfig eblocker-icapserver eblocker-certificate-validator eblocker-ui \
-      eblocker-lists eblocker-coredns eblocker-network-tools squid || true
+      eblocker-lists eblocker-coredns eblocker-network-tools eblocker-squid eblocker-squid-common || true
   else
     echo "WARN: Upstream apt.eblocker.org update skipped (repo unreachable or requires live license cert)."
   fi
+
+  # Restore original factory key state
+  rm -f /opt/eblocker-icap/keys/license.cert /opt/eblocker-icap/keys/license.key
+  [ -f "\$KEYS_BACKUP_DIR/license.cert" ] && cp -a "\$KEYS_BACKUP_DIR/license.cert" /opt/eblocker-icap/keys/ || true
+  [ -f "\$KEYS_BACKUP_DIR/license.key" ] && cp -a "\$KEYS_BACKUP_DIR/license.key" /opt/eblocker-icap/keys/ || true
+  rm -rf "\$KEYS_BACKUP_DIR"
 fi
 
 # Step B: Safe isolated Debian Bookworm security/package upgrade (modeled on eblocker-bookworm-audit.sh)
 if [ "$SKIP_DEBIAN_UPGRADE" != "true" ]; then
   echo "--- [chroot] Running safe isolated Debian Bookworm dist-upgrade ---"
+  # Prevent grub-pc postinst from failing on an unset block device inside chroot
+  if dpkg-query -W -f='\${Status}' grub-pc 2>/dev/null | grep -q "install ok installed"; then
+    echo "grub-pc grub-pc/install_devices_empty boolean true" | debconf-set-selections
+    echo "grub-pc grub-pc/install_devices multiselect" | debconf-set-selections
+  fi
+
   mkdir -p /tmp/bookworm-upgrade-apt/lists/partial
   cat > /tmp/bookworm-upgrade-apt/sources.list <<'SOURCES'
 deb https://deb.debian.org/debian bookworm main non-free-firmware
@@ -263,6 +291,12 @@ SOURCES
   fi
 
   apt-get "\${APT_OPTS[@]}" -y dist-upgrade
+
+  # Refresh BIOS GRUB bootloader on the loop image if grub-pc is installed
+  if [ "$ARCH" = "amd64" ] && command -v grub-install >/dev/null 2>&1; then
+    grub-install --target=i386-pc --recheck "$LOOP_DEV" || true
+    update-grub || true
+  fi
 fi
 
 # Step C: Unhold if previously held, install our 3 patched .deb packages
