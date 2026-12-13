@@ -344,7 +344,7 @@ def run_pr_tests():
         found = run_cmd([
             "find", "/opt/eblocker-icap/htdocs", "/var/www", "/usr/share",
             "-maxdepth", "6",
-            "(", "-name", "lang-settings-en.json", "-o", "-name", "lang-settings-en.json.gz", ")",
+            "-name", "lang-settings-en*",
         ]).stdout.strip().splitlines()
         for p in found:
             try:
