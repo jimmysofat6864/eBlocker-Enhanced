@@ -137,14 +137,19 @@ chmod 0755 "$MOUNT_DIR/opt/eblocker-ci-test/run-live-tests.py"
 cat > "$MOUNT_DIR/opt/eblocker-ci-test/run-and-poweroff.sh" <<EOF
 #!/usr/bin/env bash
 set +e
-exec > >(tee /dev/ttyS0) 2>&1
-echo "=== EBLOCKER_CI_TEST_START boot=${BOOT_MODE} mode=${TEST_MODE} ==="
-python3 /opt/eblocker-ci-test/run-live-tests.py --boot "${BOOT_MODE}" --mode "${TEST_MODE}"
-RC=\$?
-echo "=== EBLOCKER_CI_TEST_EXIT_CODE=\${RC} ==="
+LOG_FILE="/opt/eblocker-ci-test/test-output.log"
+RC_FILE="/opt/eblocker-ci-test/exit-code"
+{
+  echo "=== EBLOCKER_CI_TEST_START boot=${BOOT_MODE} mode=${TEST_MODE} ==="
+  python3 -u /opt/eblocker-ci-test/run-live-tests.py --boot "${BOOT_MODE}" --mode "${TEST_MODE}"
+  RC=\$?
+  echo "=== EBLOCKER_CI_TEST_EXIT_CODE=\${RC} ==="
+  echo "\${RC}" > "\${RC_FILE}"
+} > "\${LOG_FILE}" 2>&1
+cat "\${LOG_FILE}" > /dev/ttyS0 2>/dev/null || true
 sync
 sleep 2
-systemctl poweroff --force || poweroff -f
+systemctl poweroff || poweroff -f
 EOF
 chmod 0755 "$MOUNT_DIR/opt/eblocker-ci-test/run-and-poweroff.sh"
 
@@ -228,25 +233,40 @@ timeout --foreground "$TIMEOUT_SEC" qemu-system-x86_64 "${QEMU_ARGS[@]}"
 QEMU_RC=$?
 set -e
 
-echo "==================== QEMU SERIAL OUTPUT ===================="
-if [[ -f "$SERIAL_LOG" ]]; then
-  cat "$SERIAL_LOG"
-else
-  echo "(no serial log captured)"
-fi
-echo "============================================================"
-
 if [[ "$QEMU_RC" -eq 124 ]]; then
   echo "ERROR: QEMU test timed out after ${TIMEOUT_SEC}s" >&2
+  [[ -f "$SERIAL_LOG" ]] && tail -n 80 "$SERIAL_LOG"
   exit 1
 fi
 
-EXIT_LINE="$(grep -oE 'EBLOCKER_CI_TEST_EXIT_CODE=[0-9]+' "$SERIAL_LOG" | tail -n 1 || true)"
-if [[ -z "$EXIT_LINE" ]]; then
-  echo "ERROR: Test runner did not emit EBLOCKER_CI_TEST_EXIT_CODE (VM may have failed to boot)." >&2
+# Read persisted test log & exit code directly from disposable image
+LOOP_DEV="$(losetup --show -P -f "$TEST_IMG")"
+partprobe "$LOOP_DEV" 2>/dev/null || true
+sleep 1
+mount -o ro "${LOOP_DEV}p1" "$MOUNT_DIR"
+
+echo "==================== EBLOCKER LIVE TEST OUTPUT ===================="
+if [[ -f "$MOUNT_DIR/opt/eblocker-ci-test/test-output.log" ]]; then
+  cat "$MOUNT_DIR/opt/eblocker-ci-test/test-output.log"
+else
+  echo "(test-output.log not found on guest; falling back to serial log)"
+  [[ -f "$SERIAL_LOG" ]] && cat "$SERIAL_LOG"
+fi
+echo "==================================================================="
+
+TEST_RC=""
+if [[ -f "$MOUNT_DIR/opt/eblocker-ci-test/exit-code" ]]; then
+  TEST_RC="$(tr -d '[:space:]' < "$MOUNT_DIR/opt/eblocker-ci-test/exit-code")"
+fi
+
+umount "$MOUNT_DIR"
+losetup -d "$LOOP_DEV"
+LOOP_DEV=""
+
+if [[ -z "$TEST_RC" ]]; then
+  echo "ERROR: Test runner did not write exit-code (VM may have failed to boot)." >&2
   exit 1
 fi
 
-TEST_RC="${EXIT_LINE#*=}"
 echo "==> QEMU ($BOOT_MODE / $TEST_MODE) finished with test exit code: $TEST_RC"
 exit "$TEST_RC"
