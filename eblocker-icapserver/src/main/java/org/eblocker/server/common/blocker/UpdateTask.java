@@ -134,6 +134,11 @@ public class UpdateTask implements Runnable {
                     org.eblocker.server.icap.filter.easylist.EasyListIncludeExpander.expand(
                             definition.getUrl(), httpClient::download, out);
                 }
+            } else if (definition.getType() == Type.DOMAIN
+                    && (definition.getFormat() == Format.EASYLIST || definition.getFormat() == Format.AUTO)) {
+                try (OutputStream out = Files.newOutputStream(tempPath)) {
+                    DomainIncludeExpander.expand(definition.getUrl(), httpClient::download, out);
+                }
             } else {
                 try (InputStream in = httpClient.download(definition.getUrl());
                      OutputStream out = Files.newOutputStream(tempPath)) {
