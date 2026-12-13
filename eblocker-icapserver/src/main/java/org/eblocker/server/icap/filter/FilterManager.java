@@ -131,6 +131,13 @@ public class FilterManager {
         return current.filterByCategory.getOrDefault(category, NULL_FILTER);
     }
 
+    public org.eblocker.server.icap.filter.url.QueryParamFilterIndex getQueryParamFilterIndex() {
+        if (cache == null || cache.queryParamFilterIndex == null) {
+            return org.eblocker.server.icap.filter.url.QueryParamFilterIndex.EMPTY;
+        }
+        return cache.queryParamFilterIndex;
+    }
+
     public FilterStore getFilterStore(int id) {
         Cache current = this.cache;
         if (current == null) {
@@ -164,13 +171,21 @@ public class FilterManager {
                 configuration.getRuleFilters(),
                 configuration.isEnabled());
 
-        FilterStore store = createFilterStore(addedConfiguration);
-
         List<FilterStoreConfiguration> newConfigurations = new ArrayList<>(configurations);
         newConfigurations.add(addedConfiguration);
         Map<Integer, FilterStore> storeById = new HashMap<>(cache.storeById);
-        storeById.put(addedConfiguration.getId(), store);
-        updateCache(newConfigurations, c -> storeById.get(c.getId()));
+        if (addedConfiguration.isEnabled()) {
+            if (isIndexedPatternCategory(addedConfiguration.getCategory())) {
+                // Persist a lightweight metadata marker (not a multi-MB rule dump) for cache compatibility
+                FilterStore marker = new FilterStore(new NotLearningFilter(), true);
+                marker.markUpdated();
+                save(marker, addedConfiguration);
+            } else {
+                FilterStore store = createFilterStore(addedConfiguration);
+                storeById.put(addedConfiguration.getId(), store);
+            }
+        }
+        updateCache(newConfigurations, c -> storeById.get(c.getId()), true);
 
         // make new filter visible (and permanent)
         configurations = newConfigurations;
@@ -204,7 +219,16 @@ public class FilterManager {
                 storedConfiguration.getRuleFilters(),
                 configuration.isEnabled());
         updatedConfigurations.set(index, updatedConfiguration);
-        updateCache(updatedConfigurations, c -> cache.storeById.get(c.getId()));
+        boolean enabling = !storedConfiguration.isEnabled() && updatedConfiguration.isEnabled();
+        updateCache(updatedConfigurations, c -> {
+            FilterStore existing = cache != null ? cache.storeById.get(c.getId()) : null;
+            if (existing != null) {
+                return existing;
+            }
+            FilterStore loaded = loadOrCreate(c);
+            update(loaded, c);
+            return loaded;
+        }, enabling);
 
         // make update configuration visible
         configurations = updatedConfigurations;
@@ -225,7 +249,7 @@ public class FilterManager {
 
         List<FilterStoreConfiguration> newConfigurations = new ArrayList<>(configurations);
         newConfigurations.remove(i);
-        updateCache(newConfigurations, c -> cache.storeById.get(c.getId()));
+        updateCache(newConfigurations, c -> cache.storeById.get(c.getId()), false);
 
         // make update visible
         configurations = newConfigurations;
@@ -243,44 +267,163 @@ public class FilterManager {
     }
 
     private synchronized void load() {
-        updateCache(configurations, this::loadOrCreate);
+        updateCache(configurations, this::loadOrCreate, false);
         this.initializedFromDisk = true;
     }
 
-    private synchronized void updateCache(List<FilterStoreConfiguration> configurations, Function<FilterStoreConfiguration, FilterStore> storeLoader) {
-        Cache cache = new Cache();
-        Map<Category, List<Filter>> filtersByCategory = new EnumMap<>(Category.class);
-        for (FilterStoreConfiguration configuration : configurations) {
-            FilterStore filterStore = storeLoader.apply(configuration);
-            if (filterStore == null) {
-                filterStore = createFilterStore(configuration);
+    private synchronized void updateCache(List<FilterStoreConfiguration> configurations,
+                                          Function<FilterStoreConfiguration, FilterStore> nonIndexedStoreLoader,
+                                          boolean failFastOnLowMemory) {
+        Cache newCache = new Cache();
+        Map<Category, List<FilterStore>> nonIndexedStoresByCategory = new EnumMap<>(Category.class);
+        org.eblocker.server.icap.filter.url.NetworkFilterIndex.StreamingSession streamingSession = null;
+
+        List<FilterStoreConfiguration> orderedConfigs = new ArrayList<>(configurations);
+        orderedConfigs.sort((a, b) -> {
+            if (a.isBuiltin() != b.isBuiltin()) {
+                return a.isBuiltin() ? -1 : 1;
             }
-            cache.storeById.put(configuration.getId(), filterStore);
-            if (configuration.isEnabled() && filterStore.getFilter() != null) {
-                filtersByCategory.computeIfAbsent(configuration.getCategory(), k -> new ArrayList<>()).add(filterStore.getFilter());
+            return Integer.compare(a.getId() != null ? a.getId() : Integer.MAX_VALUE,
+                    b.getId() != null ? b.getId() : Integer.MAX_VALUE);
+        });
+
+        for (FilterStoreConfiguration configuration : orderedConfigs) {
+            if (!configuration.isEnabled()) {
+                continue;
+            }
+            Category category = configuration.getCategory();
+            if (isIndexedPatternCategory(category)) {
+                if (streamingSession == null) {
+                    streamingSession = new org.eblocker.server.icap.filter.url.NetworkFilterIndex.StreamingSession();
+                }
+                if (streamingSession.getTotalAccepted() > 0 && !hasSafeMemoryHeadroom()) {
+                    String msg = "Insufficient JVM memory headroom to load filter list '"
+                            + configuration.getName() + "' (id=" + configuration.getId() + ")";
+                    if (failFastOnLowMemory) {
+                        log.error("{}; rejecting change to prevent OutOfMemoryError", msg);
+                        throw new IllegalStateException(msg);
+                    }
+                    log.error("{}; skipping remaining pattern lists to keep icapserver stable", msg);
+                    continue;
+                }
+                streamingSession.ensureCategory(category);
+                newCache.sourceNameById.put(configuration.getId(), configuration.getName());
+                FilterStore metaStore = new FilterStore(new NotLearningFilter(), true);
+                streamIndexedConfiguration(configuration, streamingSession, metaStore);
+                newCache.storeById.put(configuration.getId(), metaStore);
+            } else {
+                FilterStore filterStore = nonIndexedStoreLoader.apply(configuration);
+                if (filterStore == null) {
+                    continue;
+                }
+                newCache.storeById.put(configuration.getId(), filterStore);
+                nonIndexedStoresByCategory.computeIfAbsent(category, k -> new ArrayList<>()).add(filterStore);
             }
         }
-        for (Map.Entry<Category, List<Filter>> e : filtersByCategory.entrySet()) {
-            if (e.getValue().size() > 1) {
-                cache.filterByCategory.put(e.getKey(), new FilterList(e.getValue()));
+
+        if (streamingSession != null) {
+            org.eblocker.server.icap.filter.url.NetworkFilterIndex.StreamingResult result = streamingSession.finish();
+            newCache.filterByCategory.putAll(result.getIndexesByCategory());
+            newCache.queryParamFilterIndex = result.getQueryParamFilterIndex();
+        }
+
+        for (Map.Entry<Category, List<FilterStore>> e : nonIndexedStoresByCategory.entrySet()) {
+            Category category = e.getKey();
+            List<FilterStore> stores = e.getValue();
+            if (stores.size() > 1) {
+                List<Filter> filters = stores.stream().map(FilterStore::getFilter).collect(Collectors.toList());
+                newCache.filterByCategory.put(category, new FilterList(filters));
             } else {
-                cache.filterByCategory.put(e.getKey(), e.getValue().get(0));
+                newCache.filterByCategory.put(category, stores.get(0).getFilter());
             }
         }
 
         // make loaded filter stores atomically available to update threads
-        this.cache = cache;
+        this.cache = newCache;
+    }
+
+    private boolean hasSafeMemoryHeadroom() {
+        Runtime rt = Runtime.getRuntime();
+        long maxMem = rt.maxMemory();
+        if (maxMem == Long.MAX_VALUE) {
+            return true;
+        }
+        long minFree = Math.max(48L * 1024 * 1024, maxMem / 8);
+        long avail = maxMem - (rt.totalMemory() - rt.freeMemory());
+        if (avail >= minFree) {
+            return true;
+        }
+        System.gc();
+        avail = maxMem - (rt.totalMemory() - rt.freeMemory());
+        return avail >= minFree;
+    }
+
+    private void streamIndexedConfiguration(FilterStoreConfiguration configuration,
+                                            org.eblocker.server.icap.filter.url.NetworkFilterIndex.StreamingSession session,
+                                            FilterStore metaStore) {
+        List<EblockerResource> existingResources = filterResources(configuration.getResources());
+        if (existingResources.isEmpty()) {
+            log.info("No resources available to load filter {}", configuration.getId());
+            return;
+        }
+        try {
+            long start = System.currentTimeMillis();
+            FilterParser parser = getParser(configuration.getFormat());
+            Predicate<Filter> predicate = buildRulePredicate(configuration.getRuleFilters());
+            Category category = configuration.getCategory();
+            int sourceId = configuration.getId() != null ? configuration.getId() : -1;
+            for (EblockerResource resource : existingResources) {
+                try (InputStream inputStream = ResourceHandler.getInputStream(resource)) {
+                    parser.parse(inputStream, filter -> {
+                        if (predicate.test(filter)) {
+                            session.accept(category, filter, sourceId);
+                        }
+                    });
+                }
+            }
+            metaStore.markUpdated();
+            log.debug("streamed indexed filter {} ({}) in {}ms", configuration.getId(), configuration.getName(),
+                    System.currentTimeMillis() - start);
+        } catch (IOException e) {
+            log.error("failed to stream indexed filter {}", configuration.getId(), e);
+        }
+    }
+
+    private static boolean isIndexedPatternCategory(Category category) {
+        return category == Category.ADS
+                || category == Category.TRACKER_BLOCKER
+                || category == Category.MALWARE;
     }
 
     public synchronized void update() {
+        boolean anyUpdated = false;
         for (FilterStoreConfiguration configuration : configurations) {
+            if (!configuration.isEnabled()) {
+                continue;
+            }
             FilterStore filterStore = cache.storeById.get(configuration.getId());
             if (filterStore == null) {
+                if (isIndexedPatternCategory(configuration.getCategory())) {
+                    anyUpdated = true;
+                    continue;
+                }
                 filterStore = loadOrCreate(configuration);
                 cache.storeById.put(configuration.getId(), filterStore);
             }
             try {
-                update(filterStore, configuration);
+                if (isIndexedPatternCategory(configuration.getCategory())) {
+                    List<EblockerResource> existingResources = filterResources(configuration.getResources());
+                    if (!existingResources.isEmpty() && updateNecessary(filterStore.getLastUpdate(), existingResources)) {
+                        anyUpdated = true;
+                    }
+                } else {
+                    Date before = filterStore.getLastUpdate();
+                    update(filterStore, configuration);
+                    Date after = filterStore.getLastUpdate();
+                    if (after != null && !after.equals(before)) {
+                        anyUpdated = true;
+                    }
+                }
             } catch (Exception e) {
                 log.error("Cannot update current filter configuration: {} ({})", configuration.getId(), configuration.getName(), e);
             } catch (Error e) {
@@ -288,10 +431,16 @@ public class FilterManager {
                 throw e;
             }
         }
+        if (anyUpdated) {
+            updateCache(configurations, c -> cache.storeById.get(c.getId()), false);
+        }
     }
 
     private synchronized void save() {
         for (FilterStoreConfiguration configuration : configurations) {
+            if (!configuration.isEnabled() || isIndexedPatternCategory(configuration.getCategory())) {
+                continue;
+            }
             FilterStore filterStore = cache.storeById.get(configuration.getId());
             if (filterStore == null) {
                 continue;
@@ -366,7 +515,11 @@ public class FilterManager {
         }
         try (InputStream in = Files.newInputStream(path)) {
             CryptoService cryptoService = CryptoServiceFactory.getInstance().setKey(systemKey.get()).build();
-            return JSONCryptoHandler.decrypt(FilterStore.class, cryptoService, in);
+            FilterStore store = JSONCryptoHandler.decrypt(FilterStore.class, cryptoService, in);
+            if (store != null && isIndexedPatternCategory(configuration.getCategory())) {
+                store.setSkipContainer(true);
+            }
+            return store;
         } catch (CryptoException | IOException e) {
             log.error("failed to load {}", configuration.getId(), e);
             return null;
@@ -398,18 +551,23 @@ public class FilterManager {
     }
 
     private FilterStore createFilterStore(FilterStoreConfiguration configuration) {
+        boolean skipContainer = isIndexedPatternCategory(configuration.getCategory());
         FilterDomainContainer container;
-        switch (configuration.getLearningMode()) {
-            case ASYNCHRONOUS:
-                container = new AsynchronousLearningFilter(configuration.isLearnForAllDomains());
-                break;
-            case SYNCHRONOUS:
-                container = new SynchronousLearningFilter(configuration.isLearnForAllDomains());
-                break;
-            default:
-                container = new NotLearningFilter();
+        if (skipContainer) {
+            container = new NotLearningFilter();
+        } else {
+            switch (configuration.getLearningMode()) {
+                case ASYNCHRONOUS:
+                    container = new AsynchronousLearningFilter(configuration.isLearnForAllDomains());
+                    break;
+                case SYNCHRONOUS:
+                    container = new SynchronousLearningFilter(configuration.isLearnForAllDomains());
+                    break;
+                default:
+                    container = new NotLearningFilter();
+            }
         }
-        FilterStore filterStore = new FilterStore(container);
+        FilterStore filterStore = new FilterStore(container, skipContainer);
         update(filterStore, configuration);
         save(filterStore, configuration);
         return filterStore;
@@ -456,9 +614,9 @@ public class FilterManager {
         return resourceExists.get(true);
     }
 
-    private List<Filter> filterRules(List<Filter> filters, String[] ruleFilters) {
+    private Predicate<Filter> buildRulePredicate(String[] ruleFilters) {
         if (ruleFilters == null || ruleFilters.length == 0) {
-            return filters;
+            return t -> true;
         }
         Predicate<Filter> cspPredicate = fad -> fad instanceof UrlFilter && ((UrlFilter) fad).getContentSecurityPolicies() != null;
         List<Predicate<Filter>> predicates = new ArrayList<>();
@@ -469,8 +627,11 @@ public class FilterManager {
                 predicates.add(fad -> !cspPredicate.test(fad));
             }
         }
+        return predicates.stream().reduce(Predicate::and).orElse(t -> true);
+    }
 
-        Predicate<Filter> predicate = predicates.stream().reduce(Predicate::and).orElse(t -> true);
+    private List<Filter> filterRules(List<Filter> filters, String[] ruleFilters) {
+        Predicate<Filter> predicate = buildRulePredicate(ruleFilters);
         return filters.stream().filter(predicate).collect(Collectors.toList());
     }
 
@@ -560,6 +721,9 @@ public class FilterManager {
 
     private static class Cache {
         Map<Integer, FilterStore> storeById = new HashMap<>();
+        Map<Integer, String> sourceNameById = new HashMap<>();
         Map<Category, Filter> filterByCategory = new EnumMap<>(Category.class);
+        org.eblocker.server.icap.filter.url.QueryParamFilterIndex queryParamFilterIndex =
+                org.eblocker.server.icap.filter.url.QueryParamFilterIndex.EMPTY;
     }
 }
