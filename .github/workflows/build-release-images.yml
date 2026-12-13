@@ -1,0 +1,296 @@
+name: Build & Release eBlockerOS 4 Integrated Images
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (e.g. v4.1-integrated.1)'
+        required: true
+        default: 'v4.1-integrated.1'
+      publish_release:
+        description: 'Publish artifacts to GitHub Releases'
+        type: boolean
+        default: false
+      build_ova:
+        description: 'Also build VirtualBox/Proxmox .ova appliance'
+        type: boolean
+        default: true
+      run_tests:
+        description: 'Run QEMU (BIOS/UEFI) and arm64 functional test suites'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-artifacts:
+    name: Build .deb packages & Go binaries
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 11
+        uses: actions/setup-java@v4
+        with:
+          java-version: '11'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: eblocker-tls-forwarder/go.mod
+          cache-dependency-path: eblocker-tls-forwarder/go.sum
+
+      - name: Build Maven .deb packages & cross-compile eblocker-tls-forwarder
+        env:
+          SKIP_TESTS: 'false'
+        run: |
+          chmod +x scripts/build-images/*.sh scripts/test-images/*.sh scripts/test-images/*.py
+          ./scripts/build-images/build-artifacts.sh dist/artifacts
+
+      - name: Upload built artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: eblocker-artifacts
+          path: dist/artifacts
+          retention-days: 7
+
+  build-x86-images:
+    name: Build & Test x86_64 Images (BIOS, UEFI, 8GB UEFI, OVA)
+    runs-on: ubuntu-24.04
+    needs: build-artifacts
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift || true
+          df -h
+
+      - name: Install image build & QEMU test dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            gdisk dosfstools e2fsprogs xz-utils parted curl jq \
+            qemu-utils qemu-system-x86 ovmf
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: eblocker-artifacts
+          path: dist/artifacts
+
+      - name: Determine release version label
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="${{ inputs.release_tag }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Remaster x86_64 BIOS disk image
+        run: |
+          chmod +x scripts/build-images/*.sh scripts/test-images/*.sh scripts/test-images/*.py
+          chmod +x dist/artifacts/bin/amd64/eblocker-tls-forwarder
+          mkdir -p dist/x86-release
+          sudo ./scripts/build-images/remaster-image.sh \
+            --arch amd64 \
+            --artifacts-dir dist/artifacts \
+            --output "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-bios.img"
+          mv "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-bios.img.xz"* dist/x86-release/
+
+      - name: Convert to x86_64 UEFI Standard & 8GB Shrunken images
+        run: |
+          BIOS_IMG="dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-bios.img"
+          sudo ./scripts/build-images/convert-uefi.sh \
+            --input "$BIOS_IMG" \
+            --output "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-uefi.img" \
+            --mode standard
+          mv "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-uefi.img.xz"* dist/x86-release/
+
+          sudo ./scripts/build-images/convert-uefi.sh \
+            --input "$BIOS_IMG" \
+            --output "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-uefi-8gb.img" \
+            --mode shrunken
+          mv "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-uefi-8gb.img.xz"* dist/x86-release/
+
+      - name: Build VirtualBox/Proxmox OVA appliance
+        if: ${{ github.event_name == 'push' || inputs.build_ova }}
+        run: |
+          BIOS_IMG="dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-bios.img"
+          ./scripts/build-images/build-ova.sh \
+            --input "$BIOS_IMG" \
+            --output "dist/x86-release/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-bios.ova" \
+            --vm-name "eBlockerOS-${{ steps.ver.outputs.tag }}"
+
+      - name: Run QEMU 25-PR functional tests (x86_64 BIOS)
+        if: ${{ github.event_name == 'push' || inputs.run_tests }}
+        run: |
+          sudo ./scripts/test-images/test-x86-qemu.sh \
+            --image "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-bios.img" \
+            --boot bios \
+            --mode full \
+            --timeout 600
+
+      - name: Run QEMU 25-PR functional tests (x86_64 UEFI Standard)
+        if: ${{ github.event_name == 'push' || inputs.run_tests }}
+        run: |
+          sudo ./scripts/test-images/test-x86-qemu.sh \
+            --image "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-uefi.img" \
+            --boot uefi \
+            --mode full \
+            --timeout 600
+
+      - name: Run QEMU UEFI boot & 8GB size test (x86_64 UEFI 8GB Shrunken)
+        if: ${{ github.event_name == 'push' || inputs.run_tests }}
+        run: |
+          sudo ./scripts/test-images/test-x86-qemu.sh \
+            --image "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-uefi-8gb.img" \
+            --boot uefi \
+            --mode boot-only \
+            --max-size-mib 7450 \
+            --timeout 480
+
+      - name: Upload x86_64 release images
+        uses: actions/upload-artifact@v4
+        with:
+          name: eblocker-x86-images
+          path: dist/x86-release
+          retention-days: 7
+
+  build-rpi-image:
+    name: Build & Test Raspberry Pi 4/5 Image (arm64)
+    runs-on: ubuntu-24.04
+    needs: build-artifacts
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift || true
+          df -h
+
+      - name: Install arm64 cross-remaster dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            xz-utils parted curl jq file qemu-user-static binfmt-support
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: eblocker-artifacts
+          path: dist/artifacts
+
+      - name: Determine release version label
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="${{ inputs.release_tag }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Remaster Raspberry Pi 4/5 arm64 disk image
+        run: |
+          chmod +x scripts/build-images/*.sh scripts/test-images/*.sh
+          chmod +x dist/artifacts/bin/arm64/eblocker-tls-forwarder
+          mkdir -p dist/rpi-release
+          sudo ./scripts/build-images/remaster-image.sh \
+            --arch arm64 \
+            --artifacts-dir dist/artifacts \
+            --output "dist/rpi-work/eBlockerOS-${{ steps.ver.outputs.tag }}-rpi4-rpi5-arm64.img"
+          mv "dist/rpi-work/eBlockerOS-${{ steps.ver.outputs.tag }}-rpi4-rpi5-arm64.img.xz"* dist/rpi-release/
+
+      - name: Run arm64 chroot verification suite
+        if: ${{ github.event_name == 'push' || inputs.run_tests }}
+        run: |
+          sudo ./scripts/test-images/test-arm64-chroot.sh \
+            --image "dist/rpi-work/eBlockerOS-${{ steps.ver.outputs.tag }}-rpi4-rpi5-arm64.img"
+
+      - name: Upload RPi arm64 release image
+        uses: actions/upload-artifact@v4
+        with:
+          name: eblocker-rpi-image
+          path: dist/rpi-release
+          retention-days: 7
+
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-24.04
+    needs: [build-artifacts, build-x86-images, build-rpi-image]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true }}
+    steps:
+      - name: Free disk space on runner
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift || true
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist/all
+
+      - name: Prepare release staging directory & SHA256SUMS.txt
+        id: rel
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="${{ inputs.release_tag }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          mkdir -p dist/release
+          cp dist/all/eblocker-x86-images/*.img.xz dist/release/
+          cp dist/all/eblocker-x86-images/*.ova dist/release/ 2>/dev/null || true
+          cp dist/all/eblocker-rpi-image/*.img.xz dist/release/
+          cp dist/all/eblocker-artifacts/debs/*.deb dist/release/
+          cp dist/all/eblocker-artifacts/bin/amd64/eblocker-tls-forwarder dist/release/eblocker-tls-forwarder-linux-amd64
+          cp dist/all/eblocker-artifacts/bin/arm64/eblocker-tls-forwarder dist/release/eblocker-tls-forwarder-linux-arm64
+
+          (
+            cd dist/release
+            sha256sum * > SHA256SUMS.txt
+          )
+          ls -lh dist/release
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.rel.outputs.tag }}"
+          NOTES=$(cat <<'EOF'
+          Integrated eBlockerOS 4 release containing all 25 open hardening, compatibility, and modern ad-blocking PRs (#494–#522, with #507 folded into #501).
+
+          ### Included Disk Images & Packages
+          - **x86_64 BIOS:** `eBlockerOS-*-amd64-bios.img.xz`
+          - **x86_64 UEFI (Standard):** `eBlockerOS-*-amd64-uefi.img.xz` (16GB+ drives / VMs; disable Secure Boot)
+          - **x86_64 UEFI (8GB Shrunken):** `eBlockerOS-*-amd64-uefi-8gb.img.xz` (fits strict 8GB Thin Client SSDs / mSATA)
+          - **VirtualBox / Proxmox OVA:** `eBlockerOS-*-amd64-bios.ova`
+          - **Raspberry Pi 4/5 (64-bit arm64):** `eBlockerOS-*-rpi4-rpi5-arm64.img.xz`
+          - **Individual `.deb` packages & `eblocker-tls-forwarder` binaries** for in-place upgrades
+
+          ### Build & Safety Notes
+          - Base images updated with upstream eBlockerOS 4.0.3 + safe Debian Bookworm security updates.
+          - Customized packages (`eblocker-icapserver`, `eblocker-certificate-validator`, `eblocker-ui`) are pinned via `apt-mark hold`.
+          - Verified automatically with QEMU BIOS/UEFI 25-PR functional tests and `arm64` chroot verification.
+          EOF
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/release/* --clobber
+          else
+            gh release create "$TAG" dist/release/* \
+              --title "eBlockerOS 4 Integrated (${TAG})" \
+              --notes "$NOTES"
+          fi
