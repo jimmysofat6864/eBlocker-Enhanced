@@ -2,8 +2,6 @@ name: Build & Release eBlockerOS 4 Integrated Images
 
 on:
   push:
-    branches:
-      - 'release/integrated'
     tags:
       - 'v*'
   workflow_dispatch:
