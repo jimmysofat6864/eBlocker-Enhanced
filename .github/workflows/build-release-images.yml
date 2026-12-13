@@ -298,10 +298,10 @@ jobs:
           EOF
           )
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/release/* --clobber
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" dist/release/* --clobber
           else
-            gh release create "$TAG" dist/release/* \
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" dist/release/* \
               --title "eBlockerOS 4.0.3 Enhanced Unofficial (${TAG})" \
               --notes "$NOTES"
           fi
