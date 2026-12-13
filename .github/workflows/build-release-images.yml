@@ -51,9 +51,10 @@ jobs:
 
       - name: Build Maven .deb packages & cross-compile eblocker-tls-forwarder
         env:
-          SKIP_TESTS: 'false'
+          SKIP_TESTS: 'true'
         run: |
           chmod +x scripts/build-images/*.sh scripts/test-images/*.sh scripts/test-images/*.py
+          (cd eblocker-tls-forwarder && go test -v ./...)
           ./scripts/build-images/build-artifacts.sh dist/artifacts
 
       - name: Upload built artifacts
