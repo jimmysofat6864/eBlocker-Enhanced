@@ -82,10 +82,12 @@ public class FilterManager {
     private final Path tmpDir;
     private final FatalErrorHandler fatalErrorHandler;
 
-<<<<<<< HEAD
     private volatile List<FilterStoreConfiguration> configurations = new ArrayList<>();
     private volatile Cache cache = new Cache(); //NOSONAR: copy-on-write
     private volatile boolean initializedFromDisk = false;
+    private volatile org.eblocker.server.icap.filter.content.ContentFilterService contentFilterService;
+    private volatile org.eblocker.server.icap.filter.content.DomainCosmeticIndex patternCosmeticIndex =
+            org.eblocker.server.icap.filter.content.DomainCosmeticIndex.EMPTY;
 
     public FilterManager(@Named("filterStore.default.config") String defaultFilterStoreConfigurations,
                          @Named("filterStore.cache.directory") String cacheDirectory,
@@ -96,13 +98,6 @@ public class FilterManager {
                          @Named("tmpDir") String tmpDir) {
         this(defaultFilterStoreConfigurations, cacheDirectory, fileSuffix, dataSource, objectMapper, systemKey, tmpDir, FatalErrorHandler.noOp());
     }
-=======
-    private List<FilterStoreConfiguration> configurations;
-    private volatile Cache cache; //NOSONAR: copy-on-write
-    private volatile org.eblocker.server.icap.filter.content.ContentFilterService contentFilterService;
-    private volatile org.eblocker.server.icap.filter.content.DomainCosmeticIndex patternCosmeticIndex =
-            org.eblocker.server.icap.filter.content.DomainCosmeticIndex.EMPTY;
->>>>>>> origin/patch-24-cosmetic-scriptlets-anti-adblock-and-popups
 
     @Inject
     public FilterManager(@Named("filterStore.default.config") String defaultFilterStoreConfigurations,
