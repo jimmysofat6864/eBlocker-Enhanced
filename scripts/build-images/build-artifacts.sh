@@ -5,10 +5,10 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-OUT_DIR="${1:-$REPO_ROOT/dist/artifacts}"
+OUT_DIR_RAW="${1:-$REPO_ROOT/dist/artifacts}"
+mkdir -p "$OUT_DIR_RAW/debs" "$OUT_DIR_RAW/bin/amd64" "$OUT_DIR_RAW/bin/arm64"
+OUT_DIR="$(cd "$OUT_DIR_RAW" && pwd)"
 SKIP_TESTS="${SKIP_TESTS:-true}"
-
-mkdir -p "$OUT_DIR/debs" "$OUT_DIR/bin/amd64" "$OUT_DIR/bin/arm64"
 
 echo "==> [1/3] Building Maven .deb packages in $REPO_ROOT"
 cd "$REPO_ROOT"
