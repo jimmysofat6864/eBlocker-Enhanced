@@ -108,6 +108,7 @@ pinger_enable off
 #------------------------------------------------------------------------------
 acl allowed_reqmod_method method GET POST HEAD
 acl allowed_method  method GET POST
+acl allowed_reqmod_method method GET POST HEAD PUT DELETE PATCH OPTIONS
 acl allowed_response_status http_status 200
 acl html_response rep_mime_type "/etc/squid/mimetypes"
 
