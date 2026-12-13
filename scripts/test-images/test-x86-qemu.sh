@@ -187,7 +187,6 @@ QEMU_ARGS=(
   -device e1000,netdev=net0
   -nographic
   -serial "file:$SERIAL_LOG"
-  -no-reboot
 )
 
 if [[ -e /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
