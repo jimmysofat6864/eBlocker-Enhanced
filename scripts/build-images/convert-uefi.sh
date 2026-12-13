@@ -174,7 +174,7 @@ echo "==> UEFI ($MODE) raw image ready: $OUTPUT_IMG ($(du -h "$OUTPUT_IMG" | cut
 
 if [[ "$COMPRESS" == "true" ]]; then
   echo "==> Compressing to ${OUTPUT_IMG}.xz ..."
-  xz -T0 -6 -k -f "$OUTPUT_IMG"
+  xz -T0 -3 -k -f "$OUTPUT_IMG"
   sha256sum "${OUTPUT_IMG}.xz" > "${OUTPUT_IMG}.xz.sha256"
   echo "==> Compressed UEFI ($MODE) image ready: ${OUTPUT_IMG}.xz ($(du -h "${OUTPUT_IMG}.xz" | cut -f1))"
 fi

@@ -233,7 +233,7 @@ if [ "$SKIP_EBLOCKER_UPGRADE" != "true" ]; then
 
   if [ -s /tmp/eblocker-patch-stage/keys/license.cert ] && [ -s /tmp/eblocker-patch-stage/keys/license.key ]; then
     install -m 0644 /tmp/eblocker-patch-stage/keys/license.cert /opt/eblocker-icap/keys/license.cert
-    install -m 0600 /tmp/eblocker-patch-stage/keys/license.key /opt/eblocker-icap/keys/license.key
+    install -m 0644 /tmp/eblocker-patch-stage/keys/license.key /opt/eblocker-icap/keys/license.key
   fi
 
   if apt-get update -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20; then
@@ -365,7 +365,7 @@ echo "==> Remastered raw image ready: $OUTPUT_IMG ($(du -h "$OUTPUT_IMG" | cut -
 
 if [[ "$COMPRESS" == "true" ]]; then
   echo "==> Compressing to ${OUTPUT_IMG}.xz ..."
-  xz -T0 -6 -k -f "$OUTPUT_IMG"
+  xz -T0 -3 -k -f "$OUTPUT_IMG"
   sha256sum "${OUTPUT_IMG}.xz" > "${OUTPUT_IMG}.xz.sha256"
   echo "==> Compressed image ready: ${OUTPUT_IMG}.xz ($(du -h "${OUTPUT_IMG}.xz" | cut -f1))"
 fi

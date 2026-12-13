@@ -106,11 +106,12 @@ jobs:
         run: |
           chmod +x scripts/build-images/*.sh scripts/test-images/*.sh scripts/test-images/*.py
           chmod +x dist/artifacts/bin/amd64/eblocker-tls-forwarder
-          mkdir -p dist/x86-release
+          mkdir -p dist/x86-work dist/x86-release
           sudo ./scripts/build-images/remaster-image.sh \
             --arch amd64 \
             --artifacts-dir dist/artifacts \
             --output "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-bios.img"
+          sudo chown -R "$(id -u):$(id -g)" dist/x86-work dist/x86-release
           mv "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-bios.img.xz"* dist/x86-release/
 
       - name: Convert to x86_64 UEFI Standard & 8GB Shrunken images
@@ -120,12 +121,14 @@ jobs:
             --input "$BIOS_IMG" \
             --output "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-uefi.img" \
             --mode standard
+          sudo chown -R "$(id -u):$(id -g)" dist/x86-work dist/x86-release
           mv "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-uefi.img.xz"* dist/x86-release/
 
           sudo ./scripts/build-images/convert-uefi.sh \
             --input "$BIOS_IMG" \
             --output "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-uefi-8gb.img" \
             --mode shrunken
+          sudo chown -R "$(id -u):$(id -g)" dist/x86-work dist/x86-release
           mv "dist/x86-work/eBlockerOS-${{ steps.ver.outputs.tag }}-amd64-uefi-8gb.img.xz"* dist/x86-release/
 
       - name: Build VirtualBox/Proxmox OVA appliance
@@ -174,7 +177,7 @@ jobs:
 
   build-rpi-image:
     name: Build & Test Raspberry Pi 4/5 Image (arm64)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     needs: build-artifacts
     steps:
       - name: Checkout source
@@ -213,11 +216,12 @@ jobs:
         run: |
           chmod +x scripts/build-images/*.sh scripts/test-images/*.sh
           chmod +x dist/artifacts/bin/arm64/eblocker-tls-forwarder
-          mkdir -p dist/rpi-release
+          mkdir -p dist/rpi-work dist/rpi-release
           sudo ./scripts/build-images/remaster-image.sh \
             --arch arm64 \
             --artifacts-dir dist/artifacts \
             --output "dist/rpi-work/eBlockerOS-${{ steps.ver.outputs.tag }}-rpi4-rpi5-arm64.img"
+          sudo chown -R "$(id -u):$(id -g)" dist/rpi-work dist/rpi-release
           mv "dist/rpi-work/eBlockerOS-${{ steps.ver.outputs.tag }}-rpi4-rpi5-arm64.img.xz"* dist/rpi-release/
 
       - name: Run arm64 chroot verification suite
