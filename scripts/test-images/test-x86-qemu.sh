@@ -46,6 +46,11 @@ done
 cleanup() {
   set +e
   if [[ -n "$MOUNT_DIR" && -d "$MOUNT_DIR" ]]; then
+    for mp in etc/resolv.conf run sys proc dev; do
+      if mountpoint -q "$MOUNT_DIR/$mp" 2>/dev/null; then
+        umount -l "$MOUNT_DIR/$mp" 2>/dev/null || true
+      fi
+    done
     if mountpoint -q "$MOUNT_DIR" 2>/dev/null; then
       umount -l "$MOUNT_DIR" 2>/dev/null || true
     fi
@@ -88,6 +93,42 @@ LOOP_DEV="$(losetup --show -P -f "$TEST_IMG")"
 partprobe "$LOOP_DEV" 2>/dev/null || true
 sleep 1
 mount "${LOOP_DEV}p1" "$MOUNT_DIR"
+
+# Install python3 into the disposable test copy only (never into the released image)
+if [[ ! -x "$MOUNT_DIR/usr/bin/python3" ]]; then
+  echo "==> Installing python3 into disposable test copy..."
+  mount --bind /dev "$MOUNT_DIR/dev"
+  mount --bind /proc "$MOUNT_DIR/proc"
+  mount --bind /sys "$MOUNT_DIR/sys"
+  mount --bind /run "$MOUNT_DIR/run"
+  ORIG_RESOLV=""
+  if [[ -L "$MOUNT_DIR/etc/resolv.conf" ]]; then
+    ORIG_RESOLV="$(readlink "$MOUNT_DIR/etc/resolv.conf")"
+    rm -f "$MOUNT_DIR/etc/resolv.conf"
+    cp /etc/resolv.conf "$MOUNT_DIR/etc/resolv.conf"
+  else
+    mount --bind /etc/resolv.conf "$MOUNT_DIR/etc/resolv.conf"
+  fi
+
+  chroot "$MOUNT_DIR" /bin/bash -euo pipefail <<'PY_CHROOT'
+export DEBIAN_FRONTEND=noninteractive
+mkdir -p /tmp/py-apt/lists/partial
+echo "deb https://deb.debian.org/debian bookworm main" > /tmp/py-apt/sources.list
+apt-get -o Dir::Etc::sourcelist=/tmp/py-apt/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=/tmp/py-apt/lists update -qq
+apt-get -o Dir::Etc::sourcelist=/tmp/py-apt/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=/tmp/py-apt/lists install -y -qq --no-install-recommends python3
+rm -rf /tmp/py-apt
+PY_CHROOT
+
+  if [[ -n "$ORIG_RESOLV" ]]; then
+    rm -f "$MOUNT_DIR/etc/resolv.conf"
+    ln -s "$ORIG_RESOLV" "$MOUNT_DIR/etc/resolv.conf"
+  else
+    umount -l "$MOUNT_DIR/etc/resolv.conf" 2>/dev/null || true
+  fi
+  for mp in run sys proc dev; do
+    umount -l "$MOUNT_DIR/$mp" 2>/dev/null || true
+  done
+fi
 
 mkdir -p "$MOUNT_DIR/opt/eblocker-ci-test"
 cp -f "$SCRIPT_DIR/run-live-tests.py" "$MOUNT_DIR/opt/eblocker-ci-test/run-live-tests.py"
