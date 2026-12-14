@@ -1,4 +1,64 @@
-# eBlocker backend and UI
+# eBlockerOS 4.0.3 Enhanced (Unofficial Community Build)
+
+> **Unofficial Fork & Integrated Release Builder** for [eBlocker Open Source (`eblocker/eblocker`)](https://github.com/eblocker/eblocker).  
+> This branch (`release/integrated`) combines **25 open hardening, compatibility, and modern ad-blocking pull requests (`#494–#522`, with `#507` folded into `#501`)** on top of the official **eBlockerOS 4.0.3** base (`eblocker-baseconfig 4.0.3`, `eblocker-squid 7.2-2`) and the latest Debian 12 (Bookworm) security updates, and builds verified disk images automatically via GitHub Actions.
+
+**[Download Ready-to-Flash Images from GitHub Releases →](https://github.com/jimmysofat6864/eblocker-jsf-test/releases)**
+
+---
+
+## Which Image Should I Download?
+
+All images are clean, never-booted factory builds (SSH/root remain locked until configured, with no preloaded test state or remembered devices):
+
+| Image Asset | Target Hardware / Hypervisor | Notes |
+|---|---|---|
+| `eBlockerOS-*-amd64-bios.img.xz` | x86_64 PCs / Thin Clients (Legacy MBR/BIOS) | Flash with BalenaEtcher or Raspberry Pi Imager. |
+| `eBlockerOS-*-amd64-uefi.img.xz` | x86_64 Mini-PCs, Thin Clients, NUCs, Proxmox OVMF (UEFI, 16GB+ drives) | GPT + FAT32 EFI partition (`BOOTX64.EFI`). **Disable Secure Boot** in BIOS/UEFI. |
+| `eBlockerOS-*-amd64-uefi-8gb.img.xz` | Strict 8GB internal SSDs / mSATA (e.g. Dell Wyse 5070, Chromeboxes) | Safely shrunk to `7,200 MiB` (`< 7.45 GiB`) with UEFI GPT layout. **Disable Secure Boot**. |
+| `eBlockerOS-*-amd64-bios.ova` | VirtualBox / Proxmox / VMware | Pre-packaged OVA appliance (`streamOptimized` VMDK + OVF + SHA-256 manifest). |
+| `eBlockerOS-*-rpi4-rpi5-arm64.img.xz` | Raspberry Pi 4 & Raspberry Pi 5 (64-bit `arm64`) | Includes native `linux/arm64` `eblocker-tls-forwarder` binary. |
+| `*.deb` & `eblocker-tls-forwarder-linux-*` | Existing eBlockerOS 4 installations | Standalone packages (`eblocker-icapserver`, `eblocker-certificate-validator`, `eblocker-ui`) and Go forwarder binaries. |
+
+> **Package Pinning (`apt-mark hold`):** In all prebuilt images, the three customized packages (`eblocker-icapserver`, `eblocker-certificate-validator`, and `eblocker-ui`) are pinned via `apt-mark hold` so upstream `apt.eblocker.org` updates do not overwrite the integrated patches, while `eblocker-lists`, `eblocker-baseconfig`, `eblocker-coredns`, `eblocker-squid`, and Debian Bookworm packages remain updatable.
+
+---
+
+## What's Included (PRs `#494–#522`)
+
+- **Modern HTTPS & Cloudflare Compatibility (`#515`, `#522`):**
+  - `eblocker-tls-forwarder` (Go uTLS + HTTP/2 upstream forwarder on `127.0.0.1:3129`) + `UpstreamTlsForwarderProcessor` so modern HTTPS/HTTP2 sites load cleanly without adding them to Trusted Apps.
+  - Strips `zstd` from `Accept-Encoding` on HTML responses and avoids breaking Cloudflare Turnstile challenges, iframes, and `Cross-Origin-Embedder-Policy: require-corp` (`COEP`) pages.
+- **Next-Gen Ad & Tracker Blocking (`#516`, `#517`, `#518`, `#521`):**
+  - Modern EasyList / uBlock Origin network engine (`!#include` expansion, `$removeparam`, `307` → `about:blank` subresource blocking, Squid `HEAD` → `REQMOD` routing).
+  - Cosmetic CSS hiding, uBO/AdGuard scriptlets, `<head>` injection, CSP nonce awareness, and popup/script stripping.
+  - Pi-hole & AdGuard Home domain filter syntax parity (`AUTO`, EasyList/Adblock, `dnsmasq`, `Unbound`, `RPZ`, `Regex`) across backend and UI.
+- **Stability, Watchdogs & Low-Memory Support (`#494–#514`):**
+  - Squid ICAP fail-open (`bypass=on`) and fast timeouts; ICAP & HTTPS/HTTP server watchdogs; fatal OOM escalation (`-XX:+ExitOnOutOfMemoryError`).
+  - Low-heap startup (`-Xmx384m` via `system.requirement.heap_size_mb`); `certvalidator` OOM/concurrency fixes; pre-4.0.3 filter cache invalidation on upgrade.
+  - Disabled-device isolation across IPv4/IPv6/MAC/RA/RS firewall rules and fail-open `SessionProcessor`; null-MAC NPE guards; REST API input validation; ControlBar counter stability + Chrome Private Network Access (PNA); reliable decrypted-traffic CA installation detection.
+
+---
+
+## Repository Branches & Build / Test Pipeline
+
+- **`release/integrated` (default branch):** Integration branch containing all 25 PRs, the unified image build/test scripts, and the GitHub Actions release workflow.
+- **`develop`:** Clean mirror of upstream `eblocker/eblocker:develop` (preserved untouched for syncing future upstream releases such as eBlockerOS 4.1).
+- **`patch-01-*` … `patch-26-*`:** Individual upstream PR branches for PRs `#494–#522`.
+
+### Automated Image Build & 25-PR Verification Scripts
+
+- [`scripts/build-images/build-artifacts.sh`](scripts/build-images/build-artifacts.sh) — Builds the 3 modified `.deb` packages via Maven (JDK 11) and cross-compiles `eblocker-tls-forwarder` for `linux/amd64` and `linux/arm64`.
+- [`scripts/build-images/remaster-image.sh`](scripts/build-images/remaster-image.sh) — Downloads & SHA-256 verifies official eBlockerOS 4 base images (`amd64` and RPi `arm64`), upgrades to upstream `4.0.3`, runs an isolated safety-checked Debian Bookworm `dist-upgrade`, installs the patched `.deb`s + Go binary, and holds the 3 customized packages.
+- [`scripts/build-images/convert-uefi.sh`](scripts/build-images/convert-uefi.sh) — Converts the patched x86_64 BIOS image into GPT/UEFI Standard and 8GB Shrunken images (adapted from [eBlocker-Legacy-Boot-to-UEFI-Converter](https://github.com/e94904/eBlocker-Legacy-Boot-to-UEFI-Converter)).
+- [`scripts/build-images/build-ova.sh`](scripts/build-images/build-ova.sh) — Packages the patched x86_64 image into a VirtualBox/Proxmox `.ova`.
+- [`scripts/test-images/test-x86-qemu.sh`](scripts/test-images/test-x86-qemu.sh) & [`scripts/test-images/run-live-tests.py`](scripts/test-images/run-live-tests.py) — Boots **disposable copies** of the x86 BIOS, UEFI Standard, and 8GB UEFI images in QEMU and runs 34 live checks covering boot mode, services, holds, and all 25 integrated PRs.
+- [`scripts/test-images/test-arm64-chroot.sh`](scripts/test-images/test-arm64-chroot.sh) — Verifies the RPi 4/5 `arm64` boot partition, `aarch64` Go binary execution, systemd enablement, `dpkg --audit`, holds, and installed classes.
+- [`.github/workflows/build-release-images.yml`](.github/workflows/build-release-images.yml) — Orchestrates the full build, QEMU/`arm64` verification, and GitHub Release publication on `v*` tags or manual `workflow_dispatch`.
+
+---
+
+# Upstream Developer Guide: eBlocker backend and UI
 
 ## Prerequisites
 
