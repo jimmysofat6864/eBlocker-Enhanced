@@ -3,7 +3,7 @@
 > **Unofficial Fork & Integrated Release Builder** for [eBlocker Open Source (`eblocker/eblocker`)](https://github.com/eblocker/eblocker).  
 > This branch (`release/integrated`) combines **25 open hardening, compatibility, and modern ad-blocking pull requests (`#494–#522`, with `#507` folded into `#501`)** on top of the official **eBlockerOS 4.0.3** base (`eblocker-baseconfig 4.0.3`, `eblocker-squid 7.2-2`) and the latest Debian 12 (Bookworm) security updates, and builds verified disk images automatically via GitHub Actions.
 
-**[Download Ready-to-Flash Images from GitHub Releases →](https://github.com/jimmysofat6864/eblocker-jsf-test/releases)**
+**[Download Ready-to-Flash Images from GitHub Releases →](https://github.com/jimmysofat6864/eBlocker-Enhanced/releases)**
 
 ---
 
@@ -24,19 +24,81 @@ All images are clean, never-booted factory builds (SSH/root remain locked until 
 
 ---
 
-## What's Included (PRs `#494–#522`)
+## What's New & Why It Matters
 
-- **Modern HTTPS & Cloudflare Compatibility (`#515`, `#522`):**
-  - `eblocker-tls-forwarder` (Go uTLS + HTTP/2 upstream forwarder on `127.0.0.1:3129`) + `UpstreamTlsForwarderProcessor` so modern HTTPS/HTTP2 sites load cleanly without adding them to Trusted Apps.
-  - Strips `zstd` from `Accept-Encoding` on HTML responses and avoids breaking Cloudflare Turnstile challenges, iframes, and `Cross-Origin-Embedder-Policy: require-corp` (`COEP`) pages.
-- **Next-Gen Ad & Tracker Blocking (`#516`, `#517`, `#518`, `#521`):**
-  - Modern EasyList / uBlock Origin network engine (`!#include` expansion, `$removeparam`, `307` → `about:blank` subresource blocking, Squid `HEAD` → `REQMOD` routing).
-  - Cosmetic CSS hiding, uBO/AdGuard scriptlets, `<head>` injection, CSP nonce awareness, and popup/script stripping.
-  - Pi-hole & AdGuard Home domain filter syntax parity (`AUTO`, EasyList/Adblock, `dnsmasq`, `Unbound`, `RPZ`, `Regex`) across backend and UI.
-- **Stability, Watchdogs & Low-Memory Support (`#494–#514`):**
-  - Squid ICAP fail-open (`bypass=on`) and fast timeouts; ICAP & HTTPS/HTTP server watchdogs; fatal OOM escalation (`-XX:+ExitOnOutOfMemoryError`).
-  - Low-heap startup (`-Xmx384m` via `system.requirement.heap_size_mb`); `certvalidator` OOM/concurrency fixes; pre-4.0.3 filter cache invalidation on upgrade.
-  - Disabled-device isolation across IPv4/IPv6/MAC/RA/RS firewall rules and fail-open `SessionProcessor`; null-MAC NPE guards; REST API input validation; ControlBar counter stability + Chrome Private Network Access (PNA); reliable decrypted-traffic CA installation detection.
+This build fixes the most common pain points in stock eBlockerOS 4 (broken modern HTTPS sites, Cloudflare loops, outdated filter list formats, memory leaks/freezes, false CA certificate popups, and resetting ControlBar counters) while staying 100% compatible with the eBlockerOS 4 UI and setup wizard.
+
+### Key User-Facing Improvements
+
+- **Works on far more websites — far fewer "Trusted Apps" needed (`#522`, `#515`, `#516`):**
+  Many modern websites (especially behind Cloudflare or strict CDNs) block Java/Squid TLS fingerprints or break on HTTP/1.1. A new lightweight `eblocker-tls-forwarder` (using browser-like uTLS + HTTP/2) plus smarter HTTPS/HTML handling lets those sites load normally **with HTTPS ad-blocking still active**—no more whitelisting whole domains as Trusted Apps just to get a page to load.
+- **Cloudflare, Turnstile & modern web-app compatibility (`#515`):**
+  Stops eBlocker from interfering with Cloudflare Turnstile human-verification widgets, embedded iframes, `zstd`-compressed HTML responses, and `Cross-Origin-Embedder-Policy` (`COEP`) pages.
+- **uBlock Origin, AdGuard & Pi-hole filter list parity (`#517`, `#518`, `#521`, `#506`, `#510`):**
+  - **Pattern/HTTPS filters:** Upgraded to understand modern EasyList, uBlock Origin, and AdGuard rules—including `!#include` sub-lists, `$removeparam` (stripping tracking parameters from URLs), modern `307` → `about:blank` subresource blocking, cosmetic element hiding (`##`), anti-adblock/popup scriptlets (`##+js(...)`), and CSP `nonce` support.
+  - **Domain/DNS filters:** Adds support for **AdGuard Home / EasyList (`||domain^`, `@@||allow^`)**, **Pi-hole / Hosts**, **Dnsmasq**, **Unbound**, **RPZ**, **Regex**, and **Auto-Detect** directly in the eBlocker settings UI.
+- **Smarter HTTPS Certificate (CA) detection — fewer annoying popups (`#514`):**
+  Instead of guessing whether a device installed the eBlocker HTTPS certificate, eBlocker now verifies actual decrypted HTTPS traffic proof, dramatically reducing false "Install Certificate" nag screens.
+- **Fixed ControlBar blocked counters & Chrome compatibility (`#513`):**
+  Fixes the bug where the blocked-ads counter in the ControlBar randomly resets or drops to zero mid-browsing, and adds Chrome Private Network Access (`PNA`) headers so the ControlBar works reliably in modern Chromium browsers.
+- **Stops memory leaks, freezes & sudden internet outages (`#494–#500`, `#503`, `#504`, `#509`, `#512`):**
+  - Eliminates `certvalidator` OOM crashes and Squid helper bottlenecks that caused eBlocker to hang or overheat.
+  - Adds **Squid ICAP fail-open (`bypass=on`)** and fast timeouts—even if the ICAP server restarts or gets overloaded, your internet keeps working instead of hanging.
+  - Lowers the minimum JVM heap requirement so low-memory setups (`-Xmx384m`) boot reliably, and adds watchdogs/auto-recovery across ICAP, HTTP/HTTPS, Redis, and background workers.
+- **True "Disabled Device" bypass on both IPv4 & IPv6 (`#501`, `#502`, `#505`, `#508`):**
+  When you disable protection for a device in the dashboard, eBlocker now cleanly bypasses it across IPv4, IPv6, ULA, and Router Advertisements (`RA`/`RS`/`NAT`), fails open in ICAP sessions, and guards against null-MAC crashes and invalid REST API inputs.
+
+---
+
+### Full List of All 25 Integrated Pull Requests (`#494–#522`)
+
+> *Note: PR `#507` was closed upstream because its IPv6 Router Advertisement isolation changes were folded directly into `#501`.*
+
+<details>
+<summary><strong>Click to expand all 25 PRs (plain-English impact + technical summary)</strong></summary>
+
+#### Modern HTTPS, Cloudflare & Compatibility
+| PR | What It Does for Users | Technical Summary |
+|---|---|---|
+| [`#522`](https://github.com/eblocker/eblocker/pull/522) | Modern HTTPS websites load cleanly without forcing you to add them to Trusted Apps | Adds Go-based `eblocker-tls-forwarder` (uTLS + HTTP/2 on `127.0.0.1:3129`) + `UpstreamTlsForwarderProcessor` in ICAP REQMOD |
+| [`#515`](https://github.com/eblocker/eblocker/pull/515) | Fixes broken Cloudflare Turnstile captchas, embedded iframes, and garbled/blocked pages | Strips `zstd` from `Accept-Encoding` on HTML; skips injection on Turnstile, iframes, and `COEP` (`require-corp`) responses |
+| [`#514`](https://github.com/eblocker/eblocker/pull/514) | Stops repeated false "Install eBlocker Certificate" popups on devices that already have it | Updates `SslCertificateClientInstallationTracker` & `InsertClientSslCheckProcessor` to use decrypted HTTPS traffic proof |
+| [`#513`](https://github.com/eblocker/eblocker/pull/513) | Keeps ControlBar blocked-ad counts accurate and working in modern Chrome | Fixes `PageContext` / `PageContextStore` counter zeroing and adds Chrome Private Network Access (`PNA`) headers |
+
+#### Modern Ad-Blocking, Cosmetic Rules & Filter Lists
+| PR | What It Does for Users | Technical Summary |
+|---|---|---|
+| [`#521`](https://github.com/eblocker/eblocker/pull/521) | Use Pi-hole, AdGuard Home, Dnsmasq, Unbound, or RPZ blocklists directly in eBlocker | Adds `DomainRuleSetParser`, `DomainRuleSetFilter`, `DomainIncludeExpander`, and new format options in `eblocker-ui` |
+| [`#518`](https://github.com/eblocker/eblocker/pull/518) | Blocks modern anti-adblock popups and hides leftover ad containers cleanly | Upgrades cosmetic CSS, uBO/AdGuard scriptlets (`DomainCosmeticIndex`), `<head>` injection, CSP `nonce` handling, and popup stripping |
+| [`#517`](https://github.com/eblocker/eblocker/pull/517) | Supports modern uBlock Origin / EasyList filter syntax and strips tracking URL params | Adds `NetworkFilterIndex`, `QueryParamFilterIndex` (`$removeparam`), `EasyListIncludeExpander` (`!#include`), and `EasyListPreprocessor` |
+| [`#516`](https://github.com/eblocker/eblocker/pull/516) | Cleaner blocking of ad scripts/pixels and fewer false AutoTrustApp triggers | Uses `307` → `about:blank` subresource blocking, routes Squid `HEAD` requests to `REQMOD`, and hardens `AutoTrustAppService` guards |
+| [`#510`](https://github.com/eblocker/eblocker/pull/510) | Ensures new filter parser rules take effect immediately on upgrade | Invalidates stale pre-4.0.3 `FilterStore` `.json.enc` caches in `eblocker-icapserver` `postinst` |
+| [`#506`](https://github.com/eblocker/eblocker/pull/506) | Prevents international/UTF-8 filter lists from failing to parse or crashing | Streams filter lists in UTF-8 in `FilterParser` and hardens `FilterManager` lifecycle |
+
+#### Memory Leaks, Low-RAM Support & Crash Resilience
+| PR | What It Does for Users | Technical Summary |
+|---|---|---|
+| [`#512`](https://github.com/eblocker/eblocker/pull/512) | Stops SSL certificate helper OOM crashes and page-load stalls | Bounds `CrlCache` memory in `eblocker-certificate-validator` and tunes Squid SSL helper concurrency in `squid.ssl.template` |
+| [`#509`](https://github.com/eblocker/eblocker/pull/509) | Allows eBlocker to boot smoothly on lower-memory hardware | Lowers `system.requirement.heap_size_mb` in `configuration.properties` to support `-Xmx384m` startup |
+| [`#504`](https://github.com/eblocker/eblocker/pull/504) | Keeps the eBlocker web UI / HTTPS server responsive under errors | Adds HTTP/HTTPS server watchdogs in `EblockerHttpsServer` and fatal `Error` escalation in `ExceptionLogger` |
+| [`#503`](https://github.com/eblocker/eblocker/pull/503) | Prevents a single bad web request from stalling or crashing ad-blocking | Adds ICAP server watchdogs and fail-open per-request/transaction error isolation in `TransactionHandler` & `IcapRequestHandler` |
+| [`#500`](https://github.com/eblocker/eblocker/pull/500) | Prevents dead/slow custom filter URLs from hanging eBlocker updates | Adds strict HTTP client timeouts/validation and safer update error handling in `BlockerService` & `HttpClient` |
+| [`#499`](https://github.com/eblocker/eblocker/pull/499) | Prevents malformed LAN packets from killing device discovery | Isolates per-packet and per-entry errors across ARP, DHCP, NDP, and OpenVPN discovery listeners |
+| [`#498`](https://github.com/eblocker/eblocker/pull/498) | Keeps eBlocker working if Redis restarts or Zeroconf hits an error | Hardens `JedisPubSubService` reconnects and `ZeroconfRegistrationService` startup/callback error handling |
+| [`#497`](https://github.com/eblocker/eblocker/pull/497) | Prevents background system scripts from hanging on unread output | Guards `LoggingProcess` stream readers and `ScriptRunnerUnix` against uncaught errors |
+| [`#496`](https://github.com/eblocker/eblocker/pull/496) | Stops background worker threads from silently dying | Hardens `LoggingExecutorService`, `RetryingRunnable`, and worker loops against uncaught exceptions |
+| [`#495`](https://github.com/eblocker/eblocker/pull/495) | Ensures clean systemd auto-recovery if an unrecoverable OutOfMemoryError occurs | Adds `FatalErrorHandler`, `-XX:+ExitOnOutOfMemoryError` in `eblocker-icapserver.sh`, and startup/shutdown escalation |
+| [`#494`](https://github.com/eblocker/eblocker/pull/494) | Keeps your internet working even if ICAP is busy or restarting | Enables Squid ICAP `bypass=on` fail-open and fast ICAP connect/IO timeouts in `squid.static` |
+
+#### Privacy Isolation, Firewall & API Safety
+| PR | What It Does for Users | Technical Summary |
+|---|---|---|
+| [`#501`](https://github.com/eblocker/eblocker/pull/501) | Disabling a device in eBlocker actually stops all filtering/tracking on IPv4 & IPv6 | Enforces disabled-device bypass across MAC, IPv4, IPv6, ULA, and IPv6 RA/RS/NAT allowlists (includes `#507`) |
+| [`#502`](https://github.com/eblocker/eblocker/pull/502) | Disabled or unknown devices never get blocked or injected by ICAP | Fails open in `SessionProcessor` and `SessionStore` for disabled or unrecognized devices |
+| [`#508`](https://github.com/eblocker/eblocker/pull/508) | Prevents crashes when devices lack a MAC address | Adds null-MAC / `hardwareAddress` guards in `FirewallConfigurationBase`, `IpAddressValidator`, and `TrafficAccounter` |
+| [`#505`](https://github.com/eblocker/eblocker/pull/505) | Prevents UI/API errors on missing or stale device/blocker entries | Adds REST API input validation and null/stale entity guards across `Device`, `Blocker`, and `ControlBar` controllers |
+
+</details>
 
 ---
 
