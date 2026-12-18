@@ -1,0 +1,31 @@
+services:
+  eblocker:
+    image: ghcr.io/jimmysofat6864/eblocker-enhanced:latest
+    container_name: eblocker-ct
+    hostname: eblocker
+    privileged: true
+    # Fixed, locally administered MAC address (customize if running multiple instances)
+    mac_address: "02:EB:40:12:34:56"
+    networks:
+      eblocker-macvlan:
+        # Static IPv4 address for eBlocker inside your LAN (must be outside your router's DHCP pool)
+        ipv4_address: 192.168.1.20
+    volumes:
+      # Persistent full eBlocker root filesystem (settings, lists, and state survive restarts)
+      - eblocker-root:/eblocker-root
+    restart: unless-stopped
+
+volumes:
+  eblocker-root:
+    driver: local
+
+networks:
+  eblocker-macvlan:
+    driver: macvlan
+    driver_opts:
+      # Physical network interface on your Docker host (e.g. eth0, enp3s0, ens18)
+      parent: eth0
+    ipam:
+      config:
+        - subnet: 192.168.1.0/24   # Your LAN subnet
+          gateway: 192.168.1.1     # Your LAN router/gateway IP

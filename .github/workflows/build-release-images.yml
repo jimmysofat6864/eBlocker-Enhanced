@@ -18,13 +18,22 @@ on:
         description: 'Also build VirtualBox/Proxmox .ova appliance'
         type: boolean
         default: true
+      build_docker:
+        description: 'Also build multi-arch Docker images (amd64 & arm64)'
+        type: boolean
+        default: true
+      publish_docker:
+        description: 'Push multi-arch Docker images to GHCR'
+        type: boolean
+        default: false
       run_tests:
-        description: 'Run QEMU (BIOS/UEFI) and arm64 functional test suites'
+        description: 'Run QEMU (BIOS/UEFI), arm64 chroot, and Docker live functional test suites'
         type: boolean
         default: true
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   build-artifacts:
@@ -63,9 +72,11 @@ jobs:
           retention-days: 7
 
   build-x86-images:
-    name: Build & Test x86_64 Images (BIOS, UEFI, 8GB UEFI, OVA)
+    name: Build & Test x86_64 Images (BIOS, UEFI, 8GB UEFI, OVA, Docker)
     runs-on: ubuntu-24.04
     needs: build-artifacts
+    outputs:
+      docker_digest: ${{ steps.docker_push.outputs.digest }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -79,7 +90,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            gdisk dosfstools e2fsprogs xz-utils parted curl jq \
+            gdisk dosfstools e2fsprogs xz-utils zstd parted curl jq \
             qemu-utils qemu-system-x86 ovmf
 
       - name: Download built artifacts
@@ -166,6 +177,42 @@ jobs:
             --max-size-mib 7450 \
             --timeout 480
 
+      - name: Build x86_64 Docker image
+        if: ${{ github.event_name == 'push' || inputs.build_docker }}
+        run: |
+          REPO_LOWER="${GITHUB_REPOSITORY,,}"
+          TAG="${{ steps.ver.outputs.tag }}"
+          BIOS_IMG="dist/x86-work/eBlockerOS-${TAG}-amd64-bios.img"
+          sudo ./scripts/build-images/build-docker-image.sh \
+            --image "$BIOS_IMG" \
+            --arch amd64 \
+            --tag "ghcr.io/${REPO_LOWER}:${TAG}-amd64" \
+            --version "${TAG}"
+
+      - name: Run Docker 25-PR live functional tests (amd64)
+        if: ${{ (github.event_name == 'push' || inputs.build_docker) && (github.event_name == 'push' || inputs.run_tests) }}
+        run: |
+          REPO_LOWER="${GITHUB_REPOSITORY,,}"
+          TAG="${{ steps.ver.outputs.tag }}"
+          ./scripts/test-images/test-docker.sh \
+            --image "ghcr.io/${REPO_LOWER}:${TAG}-amd64" \
+            --timeout 240
+
+      - name: Push amd64 Docker image to GHCR
+        id: docker_push
+        if: ${{ (github.event_name == 'push' || inputs.build_docker) && (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true || inputs.publish_docker == true) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REPO_LOWER="${GITHUB_REPOSITORY,,}"
+          TAG="${{ steps.ver.outputs.tag }}"
+          IMG_REF="ghcr.io/${REPO_LOWER}:${TAG}-amd64"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker push "$IMG_REF"
+          DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' "$IMG_REF")"
+          echo "Pushed: $DIGEST"
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+
       - name: Upload x86_64 release images
         uses: actions/upload-artifact@v7
         with:
@@ -174,9 +221,11 @@ jobs:
           retention-days: 7
 
   build-rpi-image:
-    name: Build & Test Raspberry Pi 4/5 Image (arm64)
+    name: Build & Test Raspberry Pi 4/5 & arm64 Docker Image
     runs-on: ubuntu-24.04-arm
     needs: build-artifacts
+    outputs:
+      docker_digest: ${{ steps.docker_push.outputs.digest }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -186,11 +235,11 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift || true
           df -h
 
-      - name: Install arm64 cross-remaster dependencies
+      - name: Install arm64 remaster & Docker build dependencies
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            xz-utils parted curl jq file qemu-user-static binfmt-support
+            xz-utils zstd parted curl jq file qemu-user-static binfmt-support
 
       - name: Download built artifacts
         uses: actions/download-artifact@v8
@@ -212,7 +261,7 @@ jobs:
 
       - name: Remaster Raspberry Pi 4/5 arm64 disk image
         run: |
-          chmod +x scripts/build-images/*.sh scripts/test-images/*.sh
+          chmod +x scripts/build-images/*.sh scripts/test-images/*.sh scripts/test-images/*.py
           chmod +x dist/artifacts/bin/arm64/eblocker-tls-forwarder
           mkdir -p dist/rpi-work dist/rpi-release
           sudo ./scripts/build-images/remaster-image.sh \
@@ -228,12 +277,88 @@ jobs:
           sudo ./scripts/test-images/test-arm64-chroot.sh \
             --image "dist/rpi-work/eBlockerOS-${{ steps.ver.outputs.tag }}-rpi4-rpi5-arm64.img"
 
+      - name: Build arm64 Docker image
+        if: ${{ github.event_name == 'push' || inputs.build_docker }}
+        run: |
+          REPO_LOWER="${GITHUB_REPOSITORY,,}"
+          TAG="${{ steps.ver.outputs.tag }}"
+          RPI_IMG="dist/rpi-work/eBlockerOS-${TAG}-rpi4-rpi5-arm64.img"
+          sudo ./scripts/build-images/build-docker-image.sh \
+            --image "$RPI_IMG" \
+            --arch arm64 \
+            --tag "ghcr.io/${REPO_LOWER}:${TAG}-arm64" \
+            --version "${TAG}"
+
+      - name: Run Docker 25-PR live functional tests (arm64)
+        if: ${{ (github.event_name == 'push' || inputs.build_docker) && (github.event_name == 'push' || inputs.run_tests) }}
+        run: |
+          REPO_LOWER="${GITHUB_REPOSITORY,,}"
+          TAG="${{ steps.ver.outputs.tag }}"
+          ./scripts/test-images/test-docker.sh \
+            --image "ghcr.io/${REPO_LOWER}:${TAG}-arm64" \
+            --timeout 240
+
+      - name: Push arm64 Docker image to GHCR
+        id: docker_push
+        if: ${{ (github.event_name == 'push' || inputs.build_docker) && (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true || inputs.publish_docker == true) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REPO_LOWER="${GITHUB_REPOSITORY,,}"
+          TAG="${{ steps.ver.outputs.tag }}"
+          IMG_REF="ghcr.io/${REPO_LOWER}:${TAG}-arm64"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker push "$IMG_REF"
+          DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' "$IMG_REF")"
+          echo "Pushed: $DIGEST"
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+
       - name: Upload RPi arm64 release image
         uses: actions/upload-artifact@v7
         with:
           name: eblocker-rpi-image
           path: dist/rpi-release
           retention-days: 7
+
+  publish-docker-manifest:
+    name: Publish Multi-Arch Docker Manifest (GHCR)
+    runs-on: ubuntu-24.04
+    needs: [build-x86-images, build-rpi-image]
+    if: ${{ (github.event_name == 'push' || inputs.build_docker) && (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true || inputs.publish_docker == true) }}
+    steps:
+      - name: Determine release version label
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="v4.1-dryrun-${GITHUB_SHA::7}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Create & push multi-arch manifest list to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AMD64_DIGEST: ${{ needs.build-x86-images.outputs.docker_digest }}
+          ARM64_DIGEST: ${{ needs.build-rpi-image.outputs.docker_digest }}
+        run: |
+          REPO_LOWER="${GITHUB_REPOSITORY,,}"
+          TAG="${{ steps.ver.outputs.tag }}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
+          TAGS=(-t "ghcr.io/${REPO_LOWER}:${TAG}" -t "ghcr.io/${REPO_LOWER}:latest")
+          if [[ "$TAG" == v* ]]; then
+            TAGS+=(-t "ghcr.io/${REPO_LOWER}:${TAG#v}")
+          fi
+
+          docker buildx imagetools create \
+            "${TAGS[@]}" \
+            "${AMD64_DIGEST}" \
+            "${ARM64_DIGEST}"
+
+          docker buildx imagetools inspect "ghcr.io/${REPO_LOWER}:${TAG}"
 
   publish-release:
     name: Publish GitHub Release
@@ -283,18 +408,19 @@ jobs:
           NOTES=$(cat <<'EOF'
           Unofficial community-enhanced eBlockerOS 4.0.3 release integrating all 25 open hardening, compatibility, and modern ad-blocking PRs (#494–#522, with #507 folded into #501) on top of the official eBlockerOS 4.0.3 base (`eblocker-baseconfig 4.0.3`, `eblocker-squid 7.2-2`) and latest Debian Bookworm security updates.
 
-          ### Included Disk Images & Packages
+          ### Included Disk Images, Docker & Packages
           - **x86_64 BIOS:** `eBlockerOS-*-amd64-bios.img.xz`
           - **x86_64 UEFI (Standard):** `eBlockerOS-*-amd64-uefi.img.xz` (16GB+ drives / VMs; disable Secure Boot)
           - **x86_64 UEFI (8GB Shrunken):** `eBlockerOS-*-amd64-uefi-8gb.img.xz` (fits strict 8GB Thin Client SSDs / mSATA)
           - **VirtualBox / Proxmox OVA:** `eBlockerOS-*-amd64-bios.ova`
           - **Raspberry Pi 4/5 (64-bit arm64):** `eBlockerOS-*-rpi4-rpi5-arm64.img.xz`
+          - **Multi-Arch Docker (`linux/amd64` + `linux/arm64`):** `ghcr.io/jimmysofat6864/eblocker-enhanced:latest` (also tagged with the release version)
           - **Individual `.deb` packages & `eblocker-tls-forwarder` binaries** for in-place upgrades
 
           ### Build & Safety Notes
           - Base images updated to official eBlockerOS 4.0.3 (`eblocker-squid 7.2-2`) + safe Debian Bookworm security updates.
           - Customized packages (`eblocker-icapserver`, `eblocker-certificate-validator`, `eblocker-ui`) are pinned via `apt-mark hold` so upstream updates do not overwrite them.
-          - Verified automatically with QEMU BIOS/UEFI 25-PR functional tests (34/34 checks) and `arm64` chroot verification.
+          - Verified automatically with QEMU BIOS/UEFI 25-PR functional tests (34/34 checks), `arm64` chroot verification, and native `amd64` + `arm64` live Docker `systemd` functional tests.
           EOF
           )
 

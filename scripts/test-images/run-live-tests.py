@@ -156,11 +156,15 @@ def start_mock_http_server():
 
 def run_base_checks(boot_mode):
     # 1. Boot mode check
-    is_efi = os.path.isdir("/sys/firmware/efi")
-    if boot_mode == "uefi":
-        record("BASE-01-uefi-boot", is_efi, f"/sys/firmware/efi present={is_efi}")
+    if boot_mode == "docker":
+        pid1 = read_text("/proc/1/comm").strip()
+        record("BASE-01-docker-systemd", pid1 == "systemd", f"Docker container PID 1={pid1}")
     else:
-        record("BASE-01-bios-boot", not is_efi, f"Legacy BIOS boot (/sys/firmware/efi present={is_efi})")
+        is_efi = os.path.isdir("/sys/firmware/efi")
+        if boot_mode == "uefi":
+            record("BASE-01-uefi-boot", is_efi, f"/sys/firmware/efi present={is_efi}")
+        else:
+            record("BASE-01-bios-boot", not is_efi, f"Legacy BIOS boot (/sys/firmware/efi present={is_efi})")
 
     # 2. dpkg --audit clean
     audit = run_cmd(["dpkg", "--audit"]).stdout.strip()
@@ -375,7 +379,7 @@ def run_pr_tests():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--boot", choices=["bios", "uefi"], default="bios")
+    parser.add_argument("--boot", choices=["bios", "uefi", "docker"], default="bios")
     parser.add_argument("--mode", choices=["full", "boot-only"], default="full")
     args = parser.parse_args()
 
