@@ -18,14 +18,20 @@ All images are clean, never-booted factory builds (SSH/root remain locked until 
 | `eBlockerOS-*-amd64-uefi-8gb.img.xz` | Strict 8GB internal SSDs / mSATA (e.g. Dell Wyse 5070, Chromeboxes) | Safely shrunk to `7,200 MiB` (`< 7.45 GiB`) with UEFI GPT layout. **Disable Secure Boot**. |
 | `eBlockerOS-*-amd64-bios.ova` | VirtualBox / Proxmox / VMware | Pre-packaged OVA appliance (`streamOptimized` VMDK + OVF + SHA-256 manifest). |
 | `eBlockerOS-*-rpi4-rpi5-arm64.img.xz` | Raspberry Pi 4 & Raspberry Pi 5 (64-bit `arm64`) | Includes native `linux/arm64` `eblocker-tls-forwarder` binary. |
-| `ghcr.io/jimmysofat6864/eblocker-enhanced:latest` | Docker (`linux/amd64` & `linux/arm64`) | Multi-arch full eBlockerOS 4 (`systemd`) container built from our patched rootfs. Uses `macvlan` + persistent `/eblocker-root` volume. |
+| [`ghcr.io/jimmysofat6864/eblocker-enhanced:latest`](https://github.com/jimmysofat6864/eBlocker-Enhanced/pkgs/container/eblocker-enhanced) | Docker (`linux/amd64` & `linux/arm64`) | Multi-arch full eBlockerOS 4 (`systemd`) container built from our patched rootfs. Uses `macvlan` + persistent `/eblocker-root` volume. |
 | `*.deb` & `eblocker-tls-forwarder-linux-*` | Existing eBlockerOS 4 installations | Standalone packages (`eblocker-icapserver`, `eblocker-certificate-validator`, `eblocker-ui`) and Go forwarder binaries. |
 
 > **Package Pinning (`apt-mark hold`):** In all prebuilt images and Docker containers, the three customized packages (`eblocker-icapserver`, `eblocker-certificate-validator`, and `eblocker-ui`) are pinned via `apt-mark hold` so upstream `apt.eblocker.org` updates do not overwrite the integrated patches, while `eblocker-lists`, `eblocker-baseconfig`, `eblocker-coredns`, `eblocker-squid`, and Debian Bookworm packages remain updatable.
 
 ### Running with Docker (`linux/amd64` & `linux/arm64`)
 
-The multi-arch Docker image is published to GitHub Container Registry (`ghcr.io/jimmysofat6864/eblocker-enhanced:latest`) and automatically pulls the right build for Intel/AMD (`amd64`) or Raspberry Pi / ARM servers (`arm64`). It runs a full eBlockerOS 4 system (`systemd`) inside a `macvlan` network so eBlocker appears on your LAN as its own device with a dedicated IP and MAC address, while storing its entire root filesystem persistently in the `eblocker-root` volume.
+The multi-arch Docker image is published on **[GitHub Packages (`ghcr.io/jimmysofat6864/eblocker-enhanced`)](https://github.com/jimmysofat6864/eBlocker-Enhanced/pkgs/container/eblocker-enhanced)** and automatically pulls the right build for Intel/AMD (`amd64`) or Raspberry Pi / ARM servers (`arm64`):
+
+```bash
+docker pull ghcr.io/jimmysofat6864/eblocker-enhanced:latest
+```
+
+> **Inspiration & Credit:** The Docker wrapper architecture (`--privileged`, `macvlan` networking, persistent `/eblocker-root` volume, and `systemd` chroot init) is inspired by and drop-in compatible with **[`shedowe/eblocker`](https://hub.docker.com/r/shedowe/eblocker)** (originally shared on the [eBlocker Community Forum](https://eblocker.org/community/main-forum/there-is-now-an-eblocker-4-docker-image-available-for-testing-v-4-0-2/)). Rather than repackaging that image directly, our CI builds both `amd64` and `arm64` Docker images straight from our clean remastered eBlockerOS 4.0.3 root filesystems with all 25 PRs applied.
 
 See [`docker/docker-compose.yml`](docker/docker-compose.yml) for a ready-to-edit Compose file:
 
@@ -158,6 +164,12 @@ This build fixes the most common pain points in stock eBlockerOS 4 (broken moder
 - [`scripts/test-images/test-arm64-chroot.sh`](scripts/test-images/test-arm64-chroot.sh) — Verifies the RPi 4/5 `arm64` boot partition, `aarch64` Go binary execution, systemd enablement, `dpkg --audit`, holds, and installed classes.
 - [`scripts/test-images/test-docker.sh`](scripts/test-images/test-docker.sh) — Boots **disposable** `amd64` and `arm64` Docker containers with live `systemd` and runs the full 34-check, 25-PR test suite on both architectures.
 - [`.github/workflows/build-release-images.yml`](.github/workflows/build-release-images.yml) — Orchestrates the full build, QEMU/`arm64`/Docker verification, multi-arch GHCR push, and GitHub Release publication on `v*` tags or manual `workflow_dispatch`.
+
+## Credits & Acknowledgments
+
+- **[eBlocker Open Source (`eblocker/eblocker`)](https://github.com/eblocker/eblocker):** Upstream eBlockerOS 4 base system, packages, and open-source project.
+- **[`shedowe/eblocker`](https://hub.docker.com/r/shedowe/eblocker) ([eBlocker Community Forum](https://eblocker.org/community/main-forum/there-is-now-an-eblocker-4-docker-image-available-for-testing-v-4-0-2/)):** Original community eBlocker 4 Docker image whose `systemd` + `/eblocker-root` + `macvlan` wrapper architecture inspired our multi-arch Docker build.
+- **[`e94904/eBlocker-Legacy-Boot-to-UEFI-Converter`](https://github.com/e94904/eBlocker-Legacy-Boot-to-UEFI-Converter):** Basis for our x86_64 BIOS-to-UEFI and 8GB shrunken UEFI image conversion pipeline.
 
 ---
 
