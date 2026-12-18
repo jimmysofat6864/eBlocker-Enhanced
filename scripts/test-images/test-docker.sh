@@ -88,7 +88,16 @@ docker exec "$CTR" /bin/sh -eu -c '
       export DEBIAN_FRONTEND=noninteractive
       mkdir -p /tmp/py-apt/lists/partial
       echo \"deb https://deb.debian.org/debian bookworm main\" > /tmp/py-apt/sources.list
-      apt-get -o Dir::Etc::sourcelist=/tmp/py-apt/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=/tmp/py-apt/lists update -qq
+      for attempt in 1 2 3 4; do
+        if apt-get -o Dir::Etc::sourcelist=/tmp/py-apt/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=/tmp/py-apt/lists update -qq; then
+          break
+        fi
+        if [ \$attempt -eq 4 ]; then
+          echo \"apt-get update failed after 4 attempts; retrying without -qq for diagnostics:\" >&2
+          apt-get -o Dir::Etc::sourcelist=/tmp/py-apt/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=/tmp/py-apt/lists update
+        fi
+        sleep 5
+      done
       apt-get -o Dir::Etc::sourcelist=/tmp/py-apt/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=/tmp/py-apt/lists install -y -qq --no-install-recommends python3 >/dev/null
       rm -rf /tmp/py-apt
     "
