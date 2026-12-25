@@ -406,7 +406,12 @@ jobs:
         run: |
           TAG="${{ steps.rel.outputs.tag }}"
           NOTES=$(cat <<'EOF'
-          Unofficial community-enhanced eBlockerOS 4.0.3 release integrating all 25 open hardening, compatibility, and modern ad-blocking PRs (#494–#522, with #507 folded into #501) on top of the official eBlockerOS 4.0.3 base (`eblocker-baseconfig 4.0.3`, `eblocker-squid 7.2-2`) and latest Debian Bookworm security updates.
+          Unofficial community-enhanced eBlockerOS 4.0.3 release integrating all 25 open hardening, compatibility, and modern ad-blocking PRs (#494–#522, with #507 folded into #501) plus Squid reload debouncing and TLS forwarder timeout fixes on top of the official eBlockerOS 4.0.3 base (`eblocker-baseconfig 4.0.3`, `eblocker-squid 7.2-2`) and latest Debian Bookworm security updates.
+
+          ### What's New in This Release
+          - **Squid reload debouncing & IPv6 link-local ACL filtering (`patch-27-debounce-squid-reloads`):** Raised `squid.config.graceTimeBeforeReload` (`500ms` → `2000ms`) and `squid.config.minimumTimeBetweenReloads` (`3000ms` → `15000ms`) and excluded `fe80::/10` link-local addresses from Squid device ACLs to prevent frequent `SIGHUP` port-drop stalls on active IPv6 LANs.
+          - **ICAP timeout alignment (`PR #494`):** Raised `icap_io_timeout` from `5 seconds` to `15 seconds` to prevent premature REQMOD bypasses on slow origins.
+          - **TLS/HTTP/2 forwarder stall hardening (`PR #522`):** Tightened default `dial-timeout` (`5s`), `header-timeout` (`12s`), `ReadIdleTimeout` (`10s`), `PingTimeout` (`3s`), and `UpstreamTlsForwarderProcessor` `REQUEST_TIMEOUT` (`12s`), and enabled unconditional upstream error / `WARN` fallback logging.
 
           ### Included Disk Images, Docker & Packages
           - **x86_64 BIOS:** `eBlockerOS-*-amd64-bios.img.xz`
