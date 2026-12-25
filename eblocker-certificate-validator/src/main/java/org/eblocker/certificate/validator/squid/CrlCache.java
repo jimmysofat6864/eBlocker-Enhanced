@@ -94,6 +94,10 @@ public class CrlCache {
         return cache.size();
     }
 
+    public void clear() {
+        cache.invalidateAll();
+    }
+
     public void refresh() {
         log.info("starting refresh");
         long start = System.currentTimeMillis();
