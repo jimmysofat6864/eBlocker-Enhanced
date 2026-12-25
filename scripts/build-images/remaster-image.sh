@@ -3,7 +3,7 @@
 #
 # Steps performed inside the mounted base image:
 #   1. Download & SHA-256 verify the official eBlockerOS 4 base image (x86_64 or RPi 4/5 arm64).
-#   2. Attempt official eBlockerOS 4.0.3 apt upgrade (if eBlocker repo is reachable/authorized).
+#   2. Attempt official eBlockerOS 4.1.x apt upgrade (if eBlocker repo is reachable/authorized).
 #   3. Run isolated Debian Bookworm security/package dist-upgrade (modeled on eblocker-bookworm-audit.sh):
 #      - Uses isolated bookworm / bookworm-updates / bookworm-security sources without altering /etc/apt.
 #      - Simulates first and aborts if any package removal (^Remv ) or eblocker-* replacement is proposed.
@@ -23,12 +23,12 @@
 
 set -euo pipefail
 
-# Official eBlockerOS 4.0.2 base images
-DEFAULT_AMD64_URL="https://eblocker.org/official-downloads/eBlockerVM-4.0.2-amd64-beta.img.xz"
-DEFAULT_AMD64_XZ_SHA256="77318ef38ab4a7e0cf83b3328463ab59ca0d28f2e1afb2c1a6c0433d619637f5"
+# Official eBlockerOS 4.1.2 production base images
+DEFAULT_AMD64_URL="https://eblocker.org/official-downloads/eBlockerVM-4.1.2-amd64-prod.img.xz"
+DEFAULT_AMD64_XZ_SHA256="4e896e88bbd080cedf7aa937f46a86a25174662aea475e2f5b5b2686ddada5b0"
 
-DEFAULT_ARM64_URL="https://downloads.eblocker.org/official/eBlocker-4.0.2-raspberry-pi-beta.img.xz"
-DEFAULT_ARM64_IMG_SHA256="ae20db45cb45ea49dc4cf37d4d0f674a113df9e44658e3a687c68870fbeb2737"
+DEFAULT_ARM64_URL="https://downloads.eblocker.org/official/eBlocker-4.1.2-raspberry-pi-prod.img.xz"
+DEFAULT_ARM64_IMG_SHA256="d22861526126fc20ffc589b337e79ebe6e8edd5e3f6cb3e362506e3e2151715c"
 RPI_IMAGER_MANIFEST="https://downloads.raspberrypi.org/os_list_imagingutility_v4.json"
 
 ARCH=""
@@ -195,7 +195,7 @@ mkdir -p "$STAGE_DIR/debs" "$STAGE_DIR/bin" "$STAGE_DIR/keys"
 cp -f "$ARTIFACTS_DIR/debs/"*.deb "$STAGE_DIR/debs/"
 cp -f "$ARTIFACTS_DIR/bin/$ARCH/eblocker-tls-forwarder" "$STAGE_DIR/bin/eblocker-tls-forwarder"
 
-# Fetch public open-source build client cert/key from eblocker/eblocker-build for official 4.0.3 apt.eblocker.org upgrade
+# Fetch public open-source build client cert/key from eblocker/eblocker-build for official 4.1.x apt.eblocker.org upgrade
 if [[ "$SKIP_EBLOCKER_UPGRADE" != "true" ]]; then
   curl -fsSL -o "$STAGE_DIR/keys/license.cert" "https://raw.githubusercontent.com/eblocker/eblocker-build/main/eblocker-vm/files/license.cert" || true
   curl -fsSL -o "$STAGE_DIR/keys/license.key" "https://raw.githubusercontent.com/eblocker/eblocker-build/main/eblocker-vm/files/license.key" || true
@@ -223,9 +223,9 @@ trap cleanup_chroot EXIT
 echo "--- [chroot] Current eBlocker package versions ---"
 dpkg-query -W -f='\${binary:Package}\t\${Version}\n' 'eblocker-*' squid 2>/dev/null || true
 
-# Step A: Attempt official eBlocker 4.0.3 update via existing eBlocker APT sources
+# Step A: Attempt official eBlocker 4.1.x update via existing eBlocker APT sources
 if [ "$SKIP_EBLOCKER_UPGRADE" != "true" ]; then
-  echo "--- [chroot] Attempting upstream eBlockerOS 4.0.3 update ---"
+  echo "--- [chroot] Attempting upstream eBlockerOS 4.1.x update ---"
   KEYS_BACKUP_DIR="/tmp/eblocker-keys-orig"
   mkdir -p "\$KEYS_BACKUP_DIR" /opt/eblocker-icap/keys
   [ -f /opt/eblocker-icap/keys/license.cert ] && cp -a /opt/eblocker-icap/keys/license.cert "\$KEYS_BACKUP_DIR/" || true
